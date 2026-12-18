@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "pinnedAt": "2026-12-18T13:00:00+08:00",
+  "mihomo": {
+    "name": "Mihomo",
+    "version": "v1.19.35",
+    "source": "https://github.com/MetaCubeX/mihomo",
+    "release": "https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35",
+    "asset": "mihomo-windows-amd64-compatible-v1.19.35.zip",
+    "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-compatible-v1.19.35.zip",
+    "size": 22436776,
+    "sha256": "ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a",
+    "binary": "mihomo.exe",
+    "binarySha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+    "binarySize": 61241856,
+    "license": "GPL-3.0-only (LICENSE at tag v1.19.35)",
+    "licenseFile": "LICENSE.mihomo.txt"
+  },
+  "geodata": {
+    "name": "meta-rules-dat",
+    "source": "https://github.com/MetaCubeX/meta-rules-dat",
+    "release": "https://github.com/MetaCubeX/meta-rules-dat/releases/tag/latest",
+    "snapshotDate": "2026-12-18",
+    "snapshotUpdatedAt": "2026-12-18T01:39:21Z",
+    "license": "GPL-3.0",
+    "licenseFile": "LICENSE.meta-rules-dat.txt",
+    "files": {
+      "geosite.dat": {
+        "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+        "size": 4360102,
+        "sha256": "4bcc438ebd2a3508b99279bb384add33247c9138b20d88dc79aac8bdd0fb5ab9",
+        "target": "geodata/geosite.dat"
+      },
+      "country.mmdb": {
+        "url": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
+        "size": 7651972,
+        "sha256": "5f1f154a7e42033876932006ecec6439569d021de000c7e00a6d32a7b7514cd9",
+        "target": "country.mmdb"
+      }
+    }
+  }
+}

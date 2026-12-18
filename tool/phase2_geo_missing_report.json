@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "phase": 2,
+  "test": "T08.geo-missing",
+  "generatedAt": "2026-12-18T12:04:54.491302Z",
+  "os": "\"Windows 11 专业版\" 10.0 (Build 26300)",
+  "computerName": "YX-CLIENT",
+  "sourceCore": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\",
+  "passed": 4,
+  "failed": 0,
+  "complete": true,
+  "checks": [
+    {
+      "id": "T08.geo-release",
+      "passed": true,
+      "detail": "v1.19.35 · 区域数据 2026-12-18",
+      "manifestVersion": "v1.19.35",
+      "coreSha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+      "binaryOk": true,
+      "binaryDetail": null,
+      "versionOk": true,
+      "versionProbe": {
+        "exitCode": 0,
+        "stdout": "Mihomo Meta v1.19.35 windows amd64 with go1.26.12 Sat Dec 12 09:33:30 UTC 2026\nUse tags: with_gvisor",
+        "stderr": "",
+        "error": null
+      },
+      "geoOk": true,
+      "geo": [
+        {
+          "name": "geosite.dat",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "country.mmdb",
+          "ok": true,
+          "detail": null
+        }
+      ]
+    },
+    {
+      "id": "T08.geo-copy-control",
+      "passed": true,
+      "detail": "v1.19.35 · 区域数据 2026-12-18",
+      "manifestVersion": "v1.19.35",
+      "coreSha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+      "binaryOk": true,
+      "binaryDetail": null,
+      "versionOk": true,
+      "versionProbe": {
+        "exitCode": 0,
+        "stdout": "Mihomo Meta v1.19.35 windows amd64 with go1.26.12 Sat Dec 12 09:33:30 UTC 2026\nUse tags: with_gvisor",
+        "stderr": "",
+        "error": null
+      },
+      "geoOk": true,
+      "geo": [
+        {
+          "name": "geosite.dat",
+          "ok": true,
+          "detail": null
+        },
+        {
+          "name": "country.mmdb",
+          "ok": true,
+          "detail": null
+        }
+      ]
+    },
+    {
+      "id": "T08.geo-missing",
+      "passed": true,
+      "detail": "缺少区域数据 geosite.dat",
+      "manifestVersion": "v1.19.35",
+      "coreSha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+      "binaryOk": true,
+      "binaryDetail": null,
+      "versionOk": true,
+      "versionProbe": {
+        "exitCode": 0,
+        "stdout": "Mihomo Meta v1.19.35 windows amd64 with go1.26.12 Sat Dec 12 09:33:30 UTC 2026\nUse tags: with_gvisor",
+        "stderr": "",
+        "error": null
+      },
+      "geoOk": false,
+      "geo": [
+        {
+          "name": "geosite.dat",
+          "ok": false,
+          "detail": "缺少区域数据 geosite.dat"
+        },
+        {
+          "name": "country.mmdb",
+          "ok": false,
+          "detail": "缺少区域数据 country.mmdb"
+        }
+      ]
+    },
+    {
+      "id": "T08.cleanup",
+      "passed": true
+    }
+  ]
+}

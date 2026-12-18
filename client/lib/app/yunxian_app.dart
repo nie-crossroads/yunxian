@@ -25,11 +25,13 @@ class YunxianApp extends StatefulWidget {
     required this.demo,
     this.preferences,
     this.desktop = false,
+    this.onAutoReconnectSaved,
   });
 
   final bool demo;
   final SharedPreferences? preferences;
   final bool desktop;
+  final ValueChanged<bool>? onAutoReconnectSaved;
 
   @override
   State<YunxianApp> createState() => _YunxianAppState();
@@ -60,6 +62,7 @@ class _YunxianAppState extends State<YunxianApp> {
       desktop: widget.desktop,
       dark: _dark,
       retention: _retention,
+      onAutoReconnectSaved: widget.onAutoReconnectSaved,
       onThemeChanged: (value) {
         setState(() => _dark = value);
         _save(widget.preferences?.setBool('dark', value));
@@ -94,6 +97,7 @@ class _Shell extends ConsumerStatefulWidget {
     required this.retention,
     required this.onThemeChanged,
     required this.onRetentionChanged,
+    this.onAutoReconnectSaved,
   });
   final bool demo;
   final bool desktop;
@@ -101,6 +105,7 @@ class _Shell extends ConsumerStatefulWidget {
   final int retention;
   final ValueChanged<bool> onThemeChanged;
   final ValueChanged<int> onRetentionChanged;
+  final ValueChanged<bool>? onAutoReconnectSaved;
 
   @override
   ConsumerState<_Shell> createState() => _ShellState();
@@ -200,6 +205,7 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
                           onThemeChanged: widget.onThemeChanged,
                           retention: widget.retention,
                           onRetentionChanged: widget.onRetentionChanged,
+                          onAutoReconnectSaved: widget.onAutoReconnectSaved,
                         ),
                       ].indexed)
                         Offstage(

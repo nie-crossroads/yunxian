@@ -1,11 +1,12 @@
 import 'dart:async';
 
-import '../../application/session_controller.dart';
+import '../../application/engine.dart';
+import '../../domain/engine.dart';
 import '../../domain/session.dart';
 
 enum DemoOutcome { success, timeout, failure }
 
-class DemoEngine implements NetworkEngine {
+class DemoEngine extends NetworkEngine {
   DemoEngine({this.outcome = DemoOutcome.success});
 
   final DemoOutcome outcome;
@@ -50,7 +51,8 @@ class DemoEngine implements NetworkEngine {
   }
 
   @override
-  void stop(int sessionId) {
+  Future<RecoveryReport?> stop(int sessionId) async {
     if (_sessionId == sessionId) _cancel();
+    return null;
   }
 }

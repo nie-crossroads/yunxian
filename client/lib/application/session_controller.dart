@@ -1,21 +1,26 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/engine.dart';
 import '../domain/session.dart';
+import 'engine.dart';
 
-abstract interface class NetworkEngine {
-  /// Completes when the selected inputs and the required exit are ready.
-  Future<void> activate(SessionPlan plan);
-  void stop(int sessionId);
-}
-
-class EngineFailure implements Exception {
-  const EngineFailure(this.message);
-  final String message;
-}
+export '../domain/engine.dart'
+    show
+        EngineFailure,
+        EngineSnapshot,
+        FailureCode,
+        FailureStep,
+        RecoveryItemKind,
+        RecoveryItemReport,
+        RecoveryItemState,
+        RecoveryReport;
+export 'engine.dart';
 
 final networkEngineProvider = Provider<NetworkEngine?>((ref) => null);
+final initialAutoReconnectProvider = Provider<bool>((ref) => true);
 final sessionProvider = NotifierProvider<SessionController, SessionState>(
   SessionController.new,
 );
@@ -24,37 +29,279 @@ class SessionController extends Notifier<SessionState> {
   int _revision = 0;
   int _sessionId = 0;
   NetworkEngine? _engine;
+  StreamSubscription<EngineEvent>? _subscription;
+  Timer? _retryTimer;
+  bool _disposed = false;
+  bool _startAfterStop = false;
 
-  bool get canToggle => _engine != null && state.hasIntake;
+  bool get canToggle {
+    final engine = _engine;
+    if (engine == null || !state.hasIntake) return false;
+    return true;
+  }
 
   @override
   SessionState build() {
     final engine = ref.watch(networkEngineProvider);
     _engine = engine;
+    _disposed = false;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+    if (engine != null) {
+      _subscription = engine.events.listen(
+        _onEvent,
+        onError: (Object error, StackTrace stack) {
+          debugPrint('云弦引擎事件流异常：$error');
+        },
+      );
+    }
+    unawaited(_bootstrap(engine));
     ref.onDispose(() {
+      _disposed = true;
+      _retryTimer?.cancel();
+      _retryTimer = null;
       _revision++;
-      engine?.stop(_sessionId);
+      unawaited(_subscription?.cancel());
+      unawaited(engine?.stop(_sessionId));
     });
-    return const SessionState();
+    return SessionState(autoReconnect: ref.read(initialAutoReconnectProvider));
+  }
+
+  /// Recovers system changes left by a previous process and loads diagnostics.
+  Future<void> _bootstrap(NetworkEngine? engine) async {
+    if (engine == null) return;
+    RecoveryReport? report;
+    EngineSnapshot? snapshot;
+    try {
+      report = await engine.recoverPending();
+    } catch (error) {
+      debugPrint('云弦启动恢复失败：$error');
+    }
+    try {
+      snapshot = await engine.inspect();
+    } catch (error) {
+      debugPrint('云弦引擎自检失败：$error');
+    }
+    if (_disposed || _engine != engine) return;
+    var next = state.copyWith(engine: snapshot);
+    if (report != null &&
+        report.hadJournal &&
+        state.phase == SessionPhase.idle) {
+      if (report.hasPending) {
+        final failure = EngineFailure(
+          '上次会话尚未完成清理。${report.message ?? report.summary}',
+          code: FailureCode.recoveryFailed,
+          step: FailureStep.recover,
+          retryable: true,
+          recovery: report,
+        );
+        next = next.copyWith(
+          phase: SessionPhase.failed,
+          error: failure.message,
+          failure: failure,
+          recovery: report,
+        );
+      } else {
+        next = next.copyWith(recovery: report);
+      }
+    }
+    state = next;
   }
 
   void toggle() {
     if (!canToggle) return;
-    if (state.active) {
-      stop();
-    } else {
+    final engine = _engine;
+    if (engine == null) return;
+    switch (state.phase) {
+      case SessionPhase.connecting:
+      case SessionPhase.running:
+      case SessionPhase.reconnecting:
+        unawaited(stop());
+      case SessionPhase.stopping:
+        // A rapid click while cleanup is finishing starts a fresh session once
+        // cleanup has restored every setting. Nothing starts before that.
+        _startAfterStop = true;
+      case SessionPhase.failed:
+        if (state.recoveryPending) {
+          unawaited(retryRecovery());
+        } else {
+          _startAfterStop = false;
+          _sessionId++;
+          unawaited(_activate());
+        }
+      case SessionPhase.idle:
+        _startAfterStop = false;
+        _sessionId++;
+        unawaited(_activate());
+    }
+  }
+
+  /// Stops the session asynchronously. Safe to call repeatedly.
+  Future<void> stop() async {
+    final engine = _engine;
+    _cancelRetryTimer();
+    if (state.phase == SessionPhase.stopping) {
+      _startAfterStop = false;
+      return;
+    }
+    _revision++;
+    final revision = _revision;
+    final previous = state;
+    if (previous.phase == SessionPhase.idle &&
+        previous.startedAt == null &&
+        previous.failure == null) {
+      // Idempotent safety cleanup (for example when the app exits while idle).
+      await engine?.stop(_sessionId);
+      return;
+    }
+    state = previous.copyWith(
+      phase: SessionPhase.stopping,
+      error: null,
+      failure: null,
+      latencyMs: null,
+      effectiveTun: null,
+      effectiveProxy: null,
+      effectiveMode: null,
+      reconnectAttempt: 0,
+      traffic: const TrafficSnapshot.zero(),
+    );
+    if (engine == null) {
+      _settleStopped(null);
+      return;
+    }
+    RecoveryReport? report;
+    try {
+      report = await engine.stop(_sessionId);
+    } catch (error) {
+      debugPrint('云弦断开清理异常：$error');
+      report = RecoveryReport(
+        items: const [],
+        time: DateTime.now(),
+        hadJournal: true,
+        message: '清理过程中出现异常，请重试恢复。',
+      );
+    }
+    if (_disposed || revision != _revision) return;
+    _settleStopped(report);
+  }
+
+  void _settleStopped(RecoveryReport? report) {
+    final pending = report?.hasPending ?? false;
+    if (pending) {
+      _startAfterStop = false;
+      final failure = EngineFailure(
+        '断开后仍有项目待恢复。${report!.summary}',
+        code: FailureCode.recoveryFailed,
+        step: FailureStep.recover,
+        retryable: true,
+        recovery: report,
+      );
+      state = state.copyWith(
+        phase: SessionPhase.failed,
+        startedAt: null,
+        error: failure.message,
+        failure: failure,
+        recovery: report,
+        traffic: const TrafficSnapshot.zero(),
+        latencyMs: null,
+        effectiveTun: null,
+        effectiveProxy: null,
+        effectiveMode: null,
+        reconnectAttempt: 0,
+      );
+      return;
+    }
+    state = state.copyWith(
+      phase: SessionPhase.idle,
+      startedAt: null,
+      error: null,
+      failure: null,
+      traffic: const TrafficSnapshot.zero(),
+      latencyMs: null,
+      effectiveTun: null,
+      effectiveProxy: null,
+      effectiveMode: null,
+      reconnectAttempt: 0,
+      recovery: report ?? state.recovery,
+    );
+    if (_startAfterStop && state.hasIntake) {
+      _startAfterStop = false;
       _sessionId++;
       unawaited(_activate());
     }
   }
 
-  void stop() {
+  /// Retries restoring system settings that could not be undone earlier.
+  Future<void> retryRecovery() async {
+    final engine = _engine;
+    if (engine == null) return;
+    if (state.running &&
+        state.failure?.code == FailureCode.intakeChangeFailed) {
+      await _activate(keepTraffic: true);
+      return;
+    }
+    if (state.active) return;
+    _cancelRetryTimer();
     _revision++;
-    _engine?.stop(_sessionId);
-    state = state.transition(SessionPhase.idle);
+    final revision = _revision;
+    state = state.copyWith(
+      phase: SessionPhase.stopping,
+      error: null,
+      failure: null,
+      traffic: const TrafficSnapshot.zero(),
+      latencyMs: null,
+    );
+    RecoveryReport report;
+    try {
+      report = await engine.retryRecovery();
+    } catch (error) {
+      report = RecoveryReport(
+        items: [
+          for (final item
+              in state.recovery?.items ?? const <RecoveryItemReport>[])
+            if (item.unresolved)
+              RecoveryItemReport(
+                kind: item.kind,
+                state: RecoveryItemState.failed,
+                detail: '恢复时出现异常',
+              ),
+        ],
+        time: DateTime.now(),
+        hadJournal: true,
+        message: '恢复过程中出现异常，请重试。',
+      );
+    }
+    if (_disposed || revision != _revision) return;
+    if (report.hasPending) {
+      final failure = EngineFailure(
+        report.summary,
+        code: FailureCode.recoveryFailed,
+        step: FailureStep.recover,
+        retryable: true,
+        recovery: report,
+      );
+      state = state.copyWith(
+        phase: SessionPhase.failed,
+        error: failure.message,
+        failure: failure,
+        recovery: report,
+        startedAt: null,
+      );
+    } else {
+      state = state.copyWith(
+        phase: SessionPhase.idle,
+        error: null,
+        failure: null,
+        recovery: report,
+        startedAt: null,
+      );
+    }
   }
 
   void select({bool? tun, bool? proxy, bool? lan, RouteMode? mode}) {
+    final previous = state;
     final selection = state.select(
       tun: tun,
       proxy: proxy,
@@ -63,15 +310,53 @@ class SessionController extends Notifier<SessionState> {
     );
     if (identical(selection, state)) return;
     state = selection;
+    if (state.phase == SessionPhase.stopping) return;
     if (!state.hasIntake) {
-      stop();
-    } else if (state.active) {
-      unawaited(_activate());
+      unawaited(stop());
+      return;
+    }
+    if (state.active) {
+      final removingInput =
+          previous.running &&
+          previous.effectiveTun == true &&
+          previous.effectiveProxy == true &&
+          previous.mode == state.mode &&
+          previous.effectiveLan == state.effectiveLan &&
+          state.tun != state.proxy;
+      unawaited(_activate(keepTraffic: removingInput));
     }
   }
 
-  Future<void> _activate() async {
-    final engine = _engine!;
+  void setAutoReconnect(bool value) {
+    if (state.autoReconnect == value) return;
+    state = state.copyWith(autoReconnect: value);
+    if (!value && state.phase == SessionPhase.reconnecting) {
+      _cancelRetryTimer();
+      _revision++;
+      final engine = _engine;
+      state = state.copyWith(
+        phase: SessionPhase.failed,
+        error: state.error ?? '连接已中断，自动重连已关闭。',
+        startedAt: null,
+        traffic: const TrafficSnapshot.zero(),
+        latencyMs: null,
+        reconnectAttempt: 0,
+      );
+      unawaited(engine?.stop(_sessionId));
+    }
+  }
+
+  Future<void> _activate({
+    bool isRetry = false,
+    bool keepTraffic = false,
+  }) async {
+    final engine = _engine;
+    if (engine == null) return;
+    if (!isRetry) {
+      _cancelRetryTimer();
+    }
+    if (_disposed || engine != _engine) return;
+    if (!state.hasIntake) return;
     final revision = ++_revision;
     final startedAt = state.startedAt;
     final plan = SessionPlan(
@@ -82,21 +367,178 @@ class SessionController extends Notifier<SessionState> {
       proxy: state.proxy,
       lan: state.effectiveLan,
     );
-    state = state.transition(SessionPhase.connecting, startedAt: startedAt);
-    try {
-      await engine.activate(plan);
-      if (revision != _revision) return;
-      state = state.transition(
-        SessionPhase.running,
-        startedAt: startedAt ?? DateTime.now(),
+    if (isRetry) {
+      state = state.copyWith(
+        phase: SessionPhase.reconnecting,
+        error: state.error,
+        latencyMs: null,
+        traffic: const TrafficSnapshot.zero(),
       );
-    } catch (failure) {
-      if (revision != _revision) return;
-      engine.stop(plan.sessionId);
-      state = state.transition(
-        SessionPhase.failed,
-        error: failure is EngineFailure ? failure.message : '接入失败，请重试。',
+    } else {
+      state = state.copyWith(
+        phase: SessionPhase.connecting,
+        error: null,
+        failure: null,
+        latencyMs: keepTraffic ? state.latencyMs : null,
+        traffic: keepTraffic ? state.traffic : const TrafficSnapshot.zero(),
+        reconnectAttempt: 0,
+        effectiveTun: keepTraffic ? state.effectiveTun : null,
+        effectiveProxy: keepTraffic ? state.effectiveProxy : null,
+        effectiveMode: keepTraffic ? state.effectiveMode : null,
+        recovery: state.recoveryPending ? state.recovery : null,
       );
     }
+    try {
+      await engine.activate(plan);
+      if (_disposed || revision != _revision) return;
+      state = state.copyWith(
+        phase: SessionPhase.running,
+        startedAt: startedAt ?? DateTime.now(),
+        error: state.failure?.code == FailureCode.intakeChangeFailed
+            ? state.error
+            : null,
+        failure: state.failure?.code == FailureCode.intakeChangeFailed
+            ? state.failure
+            : null,
+        reconnectAttempt: 0,
+        recovery: state.failure?.code == FailureCode.intakeChangeFailed
+            ? state.recovery
+            : null,
+      );
+    } catch (error) {
+      if (_disposed || revision != _revision) return;
+      var failure = error is EngineFailure
+          ? error
+          : EngineFailure('接入失败，请重试。', cause: error, retryable: true);
+      if (failure.code == FailureCode.cancelled) return;
+      if (failure.recovery == null) {
+        try {
+          final report = await engine.stop(plan.sessionId);
+          if (report != null) failure = failure.withRecovery(report);
+        } catch (cleanupError) {
+          debugPrint('云弦失败后清理异常：$cleanupError');
+        }
+        if (_disposed || revision != _revision) return;
+      }
+      if (isRetry &&
+          failure.retryable &&
+          state.autoReconnect &&
+          !failure.recoveryPending) {
+        state = state.copyWith(
+          phase: SessionPhase.reconnecting,
+          error: '重连失败：${failure.message}',
+          failure: failure,
+          latencyMs: null,
+          recovery: failure.recovery ?? state.recovery,
+        );
+        _scheduleReconnect();
+        return;
+      }
+      state = state.copyWith(
+        phase: SessionPhase.failed,
+        error: failure.message,
+        failure: failure,
+        startedAt: null,
+        latencyMs: null,
+        traffic: const TrafficSnapshot.zero(),
+        reconnectAttempt: 0,
+        effectiveTun: null,
+        effectiveProxy: null,
+        effectiveMode: null,
+        recovery: failure.recovery ?? state.recovery,
+      );
+    }
+  }
+
+  void _onEvent(EngineEvent event) {
+    if (_disposed) return;
+    if (event.sessionId != _sessionId || event.revision != _revision) return;
+    switch (event) {
+      case EngineReadyEvent():
+        state = state.copyWith(
+          latencyMs: event.latencyMs,
+          serverLabel: event.serverLabel,
+          effectiveMode: event.mode,
+          effectiveTun: event.effectiveTun,
+          effectiveProxy: event.effectiveProxy,
+          error: event.intakeWarning?.message,
+          failure: event.intakeWarning,
+          recovery:
+              event.intakeWarning?.recovery ??
+              (state.phase == SessionPhase.connecting ? null : state.recovery),
+        );
+      case EngineTrafficEvent():
+        if (state.phase == SessionPhase.running) {
+          state = state.copyWith(traffic: event.traffic);
+        }
+      case EngineLostEvent():
+        if (state.phase != SessionPhase.running) return;
+        unawaited(_handleLost(event.failure));
+    }
+  }
+
+  Future<void> _handleLost(EngineFailure failure) async {
+    if (failure.code == FailureCode.cancelled) return;
+    if (state.autoReconnect && failure.retryable && !failure.recoveryPending) {
+      state = state.copyWith(
+        phase: SessionPhase.reconnecting,
+        error: '连接中断：${failure.message}',
+        failure: failure,
+        traffic: const TrafficSnapshot.zero(),
+        latencyMs: null,
+        reconnectAttempt: 0,
+        effectiveTun: null,
+        effectiveProxy: null,
+        effectiveMode: null,
+        recovery: failure.recovery ?? state.recovery,
+      );
+      _scheduleReconnect();
+      return;
+    }
+    state = state.copyWith(
+      phase: SessionPhase.failed,
+      error: failure.message,
+      failure: failure,
+      startedAt: null,
+      traffic: const TrafficSnapshot.zero(),
+      latencyMs: null,
+      reconnectAttempt: 0,
+      effectiveTun: null,
+      effectiveProxy: null,
+      effectiveMode: null,
+      recovery: failure.recovery ?? state.recovery,
+    );
+  }
+
+  static int backoffSeconds(int attempt) {
+    if (attempt <= 1) return 1;
+    if (attempt == 2) return 2;
+    if (attempt == 3) return 4;
+    if (attempt == 4) return 8;
+    if (attempt == 5) return 16;
+    return 30;
+  }
+
+  void _scheduleReconnect() {
+    final attempt = state.reconnectAttempt + 1;
+    final delay = backoffSeconds(attempt);
+    state = state.copyWith(
+      reconnectAttempt: attempt,
+      error: '连接中断，$delay 秒后重试（第 $attempt 次）…',
+    );
+    _retryTimer?.cancel();
+    _retryTimer = Timer(Duration(seconds: delay), () {
+      _retryTimer = null;
+      if (_disposed) return;
+      if (!state.autoReconnect || state.phase != SessionPhase.reconnecting) {
+        return;
+      }
+      unawaited(_activate(isRetry: true));
+    });
+  }
+
+  void _cancelRetryTimer() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
   }
 }

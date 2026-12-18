@@ -6,7 +6,7 @@ import 'package:yunxian/application/session_controller.dart';
 import 'package:yunxian/domain/session.dart';
 import 'package:yunxian/infrastructure/demo/demo_engine.dart';
 
-class ControlledEngine implements NetworkEngine {
+class ControlledEngine extends NetworkEngine {
   final plans = <SessionPlan>[];
   final pending = <Completer<void>>[];
   final stops = <int>[];
@@ -20,7 +20,10 @@ class ControlledEngine implements NetworkEngine {
   }
 
   @override
-  void stop(int sessionId) => stops.add(sessionId);
+  Future<RecoveryReport?> stop(int sessionId) async {
+    stops.add(sessionId);
+    return null;
+  }
 }
 
 void main() {

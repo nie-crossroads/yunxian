@@ -52,20 +52,43 @@ class _OverviewState extends ConsumerState<Overview> {
     final colors = Palette.of(context);
     final connected = state.phase == SessionPhase.running;
     final direct = connected && state.mode == RouteMode.direct;
-    final description = !state.hasIntake
-        ? '请选择接入方式'
-        : state.error ??
-              (!widget.demo
-                  ? '请先配置个人服务器'
-                  : state.phase == SessionPhase.running
-                  ? _elapsed(state.startedAt)
-                  : '00:00:00');
+    final engine = state.engine;
+    String description;
+    if (!state.hasIntake) {
+      description = '请选择接入方式';
+    } else if (state.error != null) {
+      description = state.error!;
+    } else if (state.phase == SessionPhase.running) {
+      description = _elapsed(state.startedAt);
+    } else if (state.phase == SessionPhase.connecting) {
+      description = widget.demo ? '00:00:00' : '正在准备本机内核并验证出口…';
+    } else if (state.phase == SessionPhase.reconnecting) {
+      description = '正在重新确认入口和出口…';
+    } else if (state.phase == SessionPhase.stopping) {
+      description = '正在恢复系统设置…';
+    } else if (widget.demo) {
+      description = '00:00:00';
+    } else if (engine == null) {
+      description = '请先配置个人服务器';
+    } else if (!engine.ready) {
+      description = engine.detail ?? '本机引擎不可用';
+    } else if (state.mode == RouteMode.direct) {
+      description = '直连模式无需服务器，点击连接开始';
+    } else {
+      description = '请先配置个人服务器';
+    }
+    final notice =
+        !widget.demo &&
+            state.phase == SessionPhase.idle &&
+            state.error == null &&
+            (state.recovery?.recoveredSomething ?? false)
+        ? state.recovery!.summary
+        : null;
     final timer =
-        widget.demo &&
         state.hasIntake &&
         state.error == null &&
         state.phase == SessionPhase.running;
-    final actionLabel = state.phase.actionLabel;
+    final actionLabel = state.actionLabel;
     final seconds = state.startedAt == null
         ? 0
         : DateTime.now()
@@ -73,14 +96,36 @@ class _OverviewState extends ConsumerState<Overview> {
               .inSeconds
               .clamp(0, 1 << 30);
     final simulatedMB = connected ? seconds * 13.92 : 0.0;
-    final total = simulatedMB >= 1000
-        ? (simulatedMB / 1000).toStringAsFixed(2)
-        : simulatedMB.toStringAsFixed(2);
-    final totalUnit = simulatedMB >= 1000 ? 'GB' : 'MB';
+    final traffic = state.traffic;
+    final downRate = widget.demo
+        ? (value: connected ? '12.68' : '0.00', unit: 'MB/s')
+        : _rate(traffic.downBytesPerSecond);
+    final upRate = widget.demo
+        ? (value: connected ? '1.24' : '0.00', unit: 'MB/s')
+        : _rate(traffic.upBytesPerSecond);
+    String total;
+    String totalUnit;
+    if (widget.demo) {
+      total = simulatedMB >= 1000
+          ? (simulatedMB / 1000).toStringAsFixed(2)
+          : simulatedMB.toStringAsFixed(2);
+      totalUnit = simulatedMB >= 1000 ? 'GB' : 'MB';
+    } else {
+      final bytes = traffic.rxTotal + traffic.txTotal;
+      if (bytes >= 1024 * 1024 * 1024) {
+        total = (bytes / (1024 * 1024 * 1024)).toStringAsFixed(2);
+        totalUnit = 'GB';
+      } else {
+        total = (bytes / (1024 * 1024)).toStringAsFixed(2);
+        totalUnit = 'MB';
+      }
+    }
     final endpoint = direct
         ? '直连模式 · 服务器未使用'
         : widget.demo
         ? 'Oracle Cloud  /  WireGuard'
+        : state.serverLabel != null
+        ? '${state.serverLabel} · WireGuard'
         : '添加本人部署的服务器后可连接';
 
     return Column(
@@ -195,8 +240,12 @@ class _OverviewState extends ConsumerState<Overview> {
                                   disabledColor: colors.muted,
                                   iconSize: 44,
                                   icon: Icon(
-                                    state.phase == SessionPhase.connecting
+                                    state.phase == SessionPhase.connecting ||
+                                            state.phase ==
+                                                SessionPhase.reconnecting
                                         ? Icons.close
+                                        : state.phase == SessionPhase.stopping
+                                        ? Icons.hourglass_top
                                         : Icons.power_settings_new,
                                   ),
                                 ),
@@ -234,6 +283,19 @@ class _OverviewState extends ConsumerState<Overview> {
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
+                      if (notice != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            notice,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: colors.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -246,13 +308,17 @@ class _OverviewState extends ConsumerState<Overview> {
           child: Column(
             children: [
               ControlRow(
-                label: widget.demo ? '东京 · 个人服务器' : '未配置服务器',
+                label: widget.demo
+                    ? '东京 · 个人服务器'
+                    : (state.serverLabel ?? '未配置服务器'),
                 titleSize: 16,
                 subtitle: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(child: Detail(endpoint)),
-                    if (widget.demo && connected && !direct)
+                    if (connected &&
+                        !direct &&
+                        (widget.demo || state.latencyMs != null))
                       Padding(
                         padding: const EdgeInsets.only(left: 10),
                         child: Row(
@@ -265,7 +331,7 @@ class _OverviewState extends ConsumerState<Overview> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              '38 ms',
+                              widget.demo ? '38 ms' : '${state.latencyMs} ms',
                               style: TextStyle(
                                 color: colors.accent,
                                 fontSize: 13,
@@ -312,18 +378,18 @@ class _OverviewState extends ConsumerState<Overview> {
                     _Stat(
                       label: '下载速率',
                       icon: Icons.arrow_downward,
-                      value: connected ? '12.68' : '0.00',
-                      unit: 'MB/s',
+                      value: downRate.value,
+                      unit: downRate.unit,
                       color: colors.accent,
-                      spark: connected ? _downloadSpark : null,
+                      spark: widget.demo && connected ? _downloadSpark : null,
                     ),
                     _Stat(
                       label: '上传速率',
                       icon: Icons.arrow_upward,
-                      value: connected ? '1.24' : '0.00',
-                      unit: 'MB/s',
+                      value: upRate.value,
+                      unit: upRate.unit,
                       color: colors.upload,
-                      spark: connected ? _uploadSpark : null,
+                      spark: widget.demo && connected ? _uploadSpark : null,
                     ),
                     _Stat(
                       label: '本次流量',
@@ -407,6 +473,16 @@ class _OverviewState extends ConsumerState<Overview> {
       elapsed.inMinutes.remainder(60),
       elapsed.inSeconds.remainder(60),
     ].map((part) => part.toString().padLeft(2, '0')).join(':');
+  }
+
+  ({String value, String unit}) _rate(int bytesPerSecond) {
+    if (bytesPerSecond >= 1024 * 1024) {
+      return (
+        value: (bytesPerSecond / (1024 * 1024)).toStringAsFixed(2),
+        unit: 'MB/s',
+      );
+    }
+    return (value: (bytesPerSecond / 1024).toStringAsFixed(1), unit: 'KB/s');
   }
 }
 

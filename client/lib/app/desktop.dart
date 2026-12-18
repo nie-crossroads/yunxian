@@ -11,7 +11,7 @@ class DesktopBridge with TrayListener, WindowListener {
   DesktopBridge({required this.onToggle, required this.onExit});
 
   final VoidCallback onToggle;
-  final VoidCallback onExit;
+  final Future<void> Function() onExit;
   final _toggleItem = MenuItem(key: 'toggle', label: '连接', disabled: true);
   late final _menu = Menu(
     items: [
@@ -82,7 +82,6 @@ class DesktopBridge with TrayListener, WindowListener {
       case 'toggle':
         onToggle();
       case 'exit':
-        onExit();
         // The plugin is still dispatching this event to its listeners.
         unawaited(Future<void>.microtask(_exit));
     }
@@ -90,6 +89,13 @@ class DesktopBridge with TrayListener, WindowListener {
 
   Future<void> _exit() async {
     try {
+      try {
+        // Give the engine time to restore owned system settings before the
+        // process exits. A pending failure stays in the recovery journal.
+        await onExit();
+      } catch (error) {
+        debugPrint('云弦退出清理失败：$error');
+      }
       await dispose();
     } finally {
       await windowManager.destroy();

@@ -1,0 +1,541 @@
+{
+  "schema": 1,
+  "phase": 2,
+  "generatedAt": "2026-12-18T10:39:17.931674Z",
+  "durationSeconds": 106,
+  "environment": {
+    "os": "\"Windows 11 专业版\" 10.0 (Build 26300)",
+    "dart": "3.14.3 (stable) (Tue Dec 8 00:01:08 2026 -0800) on \"windows_x64\"",
+    "core": "v1.19.35",
+    "coreSha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+    "geoSnapshot": "2026-12-18",
+    "admin": true,
+    "liveDataPlane": true,
+    "supplementDataPlane": true
+  },
+  "passed": 79,
+  "failed": 7,
+  "skipped": [
+    "T07 live TUN-only/dual IPv4 TCP matrix and continuity",
+    "T08 GeoIP(CN) isolated IP literal",
+    "T07 standard-user TUN denial"
+  ],
+  "checks": [
+    {
+      "id": "core-manifest",
+      "name": "pinned kernel and region data verified",
+      "passed": true,
+      "detail": "v1.19.35 · 区域数据 2026-12-18 sha256=c9fd94ddd922 license=GPL-3.0-only (LICENSE at tag v1.19.35)"
+    },
+    {
+      "id": "wg-peer",
+      "name": "controlled WireGuard exit started",
+      "passed": true,
+      "detail": "udp 127.0.0.1:60905 -> 127.0.0.1:60718"
+    },
+    {
+      "id": "T07.config-matrix",
+      "name": "9 intake x mode configs accepted by real kernel -t",
+      "passed": true,
+      "detail": "9/9"
+    },
+    {
+      "id": "F02.no-intake",
+      "name": "plan without intakes is not startable",
+      "passed": true,
+      "detail": "controller disables the button; engine rejects the plan"
+    },
+    {
+      "id": "default.registry",
+      "name": "default system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:60719"
+    },
+    {
+      "id": "default.loopback",
+      "name": "default listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={60719: 127.0.0.1, 60720: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "default.args",
+      "name": "default kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-101-1-dm657y7iJOs.yaml"
+    },
+    {
+      "id": "default.t08",
+      "name": "default 默认 controlled exit matrix",
+      "passed": true,
+      "detail": "cn-domain=DIRECT, lan-domain=DIRECT, unknown-domain=EXIT, ipv4-literal=EXIT, ipv6-literal=EXIT"
+    },
+    {
+      "id": "default.ready",
+      "name": "default ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.rule latency=17 proxy=true"
+    },
+    {
+      "id": "default.traffic",
+      "name": "default real kernel counters observed",
+      "passed": true,
+      "detail": "rx=1135 tx=563"
+    },
+    {
+      "id": "default.t10",
+      "name": "default runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=19"
+    },
+    {
+      "id": "default.restore",
+      "name": "default owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "global.registry",
+      "name": "global system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:60735"
+    },
+    {
+      "id": "global.loopback",
+      "name": "global listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={60735: 127.0.0.1, 60736: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "global.args",
+      "name": "global kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-102-1-IE2wjhk_ueA.yaml"
+    },
+    {
+      "id": "global.t08",
+      "name": "global 全局 controlled exit matrix",
+      "passed": true,
+      "detail": "global-cn=EXIT, global-unknown=EXIT, global-lan=DIRECT"
+    },
+    {
+      "id": "T07.probe-smoke",
+      "name": "Lab origin, connection match and byte accounting work with the real HTTP proxy",
+      "passed": true,
+      "detail": "HTTP/Match/EXIT/32999 bytes"
+    },
+    {
+      "id": "global.ready",
+      "name": "global ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.global latency=1002 proxy=true"
+    },
+    {
+      "id": "global.traffic",
+      "name": "global real kernel counters observed",
+      "passed": true,
+      "detail": "rx=33684 tx=475"
+    },
+    {
+      "id": "global.t10",
+      "name": "global runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=16"
+    },
+    {
+      "id": "global.restore",
+      "name": "global owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "direct.registry",
+      "name": "direct system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:60749"
+    },
+    {
+      "id": "direct.loopback",
+      "name": "direct listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={60749: 127.0.0.1, 60750: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "direct.args",
+      "name": "direct kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-103-1-BjoOBz6WwCk.yaml"
+    },
+    {
+      "id": "direct.t08",
+      "name": "direct 直连 controlled exit matrix",
+      "passed": true,
+      "detail": "direct-cn=DIRECT, direct-unknown=DIRECT"
+    },
+    {
+      "id": "direct.ready",
+      "name": "direct ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.direct latency=null proxy=true"
+    },
+    {
+      "id": "direct.traffic",
+      "name": "direct real kernel counters observed",
+      "passed": true,
+      "detail": "rx=464 tx=234"
+    },
+    {
+      "id": "direct.t10",
+      "name": "direct runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=14"
+    },
+    {
+      "id": "direct.restore",
+      "name": "direct owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "default-lan-off.registry",
+      "name": "default-lan-off system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:60758"
+    },
+    {
+      "id": "default-lan-off.loopback",
+      "name": "default-lan-off listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={60758: 127.0.0.1, 60759: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "default-lan-off.args",
+      "name": "default-lan-off kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-104-1-xtAF7fCB6cQ.yaml"
+    },
+    {
+      "id": "default-lan-off.t08",
+      "name": "default-lan-off 默认 controlled exit matrix",
+      "passed": true,
+      "detail": "lan-off=EXIT, cn-still-direct=DIRECT"
+    },
+    {
+      "id": "default-lan-off.ready",
+      "name": "default-lan-off ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.rule latency=1002 proxy=true"
+    },
+    {
+      "id": "default-lan-off.traffic",
+      "name": "default-lan-off real kernel counters observed",
+      "passed": true,
+      "detail": "rx=451 tx=222"
+    },
+    {
+      "id": "default-lan-off.t10",
+      "name": "default-lan-off runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=14"
+    },
+    {
+      "id": "default-lan-off.restore",
+      "name": "default-lan-off owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "T09.live-session",
+      "name": "a second process leaves the live session, proxy, and journal intact",
+      "passed": true,
+      "detail": "coreStillRunning=true"
+    },
+    {
+      "id": "T09.crash-recovery",
+      "name": "hard-killed app process: new process terminates orphan kernel and restores owned registry items",
+      "passed": true,
+      "detail": "leftEnabled=true journal=true coreStopped=true restored=true journalGone=true orphanAlive=false"
+    },
+    {
+      "id": "environment.privilege",
+      "name": "acceptance process privilege",
+      "passed": true,
+      "detail": "administrator: live data plane requested"
+    },
+    {
+      "id": "extra.baseline",
+      "name": "IPv6 TCP, IPv4/IPv6 UDP and the direct DNS sentinel reachable before takeover",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "extra.ipv6-tcp.tun-only.rule",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33017 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.tun-only.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.tun-only.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.tun-only.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.5; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.tun-only.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-windows.tun-only.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": false,
+      "detail": "Bad state: Expected TUN fake-IP and zero direct queries; answer=198.18.0.8, hits=1"
+    },
+    {
+      "id": "extra.restore.tun-only.rule",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "extra.ipv6-tcp.dual.rule",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.dual.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.dual.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.dual.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.5; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.dual.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-windows.dual.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": false,
+      "detail": "Bad state: Expected TUN fake-IP and zero direct queries; answer=198.18.0.7, hits=1"
+    },
+    {
+      "id": "extra.restore.dual.rule",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "extra.ipv6-tcp.tun-only.global",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.tun-only.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.tun-only.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.tun-only.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.5; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.tun-only.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-windows.tun-only.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": false,
+      "detail": "Bad state: Expected TUN fake-IP and zero direct queries; answer=198.18.0.8, hits=1"
+    },
+    {
+      "id": "extra.restore.tun-only.global",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "extra.ipv6-tcp.dual.global",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.dual.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.dual.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.dual.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.5; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.dual.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-windows.dual.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": false,
+      "detail": "Bad state: Expected TUN fake-IP and zero direct queries; answer=198.18.0.8, hits=1"
+    },
+    {
+      "id": "extra.restore.dual.global",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "extra.ipv6-tcp.tun-only.direct",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/DIRECT/33020 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.tun-only.direct",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 DIRECT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.tun-only.direct",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 DIRECT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.tun-only.direct",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.5; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.tun-only.direct",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-windows.tun-only.direct",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": false,
+      "detail": "Bad state: Expected TUN fake-IP and zero direct queries; answer=198.18.0.7, hits=1"
+    },
+    {
+      "id": "extra.restore.tun-only.direct",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "extra.ipv6-tcp.dual.direct",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/DIRECT/33020 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.dual.direct",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 DIRECT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.dual.direct",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 DIRECT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.dual.direct",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.5; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.dual.direct",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-windows.dual.direct",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": false,
+      "detail": "Bad state: Expected TUN fake-IP and zero direct queries; answer=198.18.0.7, hits=1"
+    },
+    {
+      "id": "extra.restore.dual.direct",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "T08.geo-missing",
+      "name": "missing region data is reported separately from an unknown target",
+      "passed": false,
+      "detail": "内核版本与固定清单不一致"
+    },
+    {
+      "id": "T10.file-scan",
+      "name": "no plaintext private key in any app-data file",
+      "passed": true,
+      "detail": "app-data scan complete"
+    },
+    {
+      "id": "T10.dpapi",
+      "name": "device key stored as DPAPI ciphertext",
+      "passed": true,
+      "detail": "YXK1 + DPAPI"
+    }
+  ]
+}

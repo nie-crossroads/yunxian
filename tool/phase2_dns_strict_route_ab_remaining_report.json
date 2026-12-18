@@ -1,0 +1,314 @@
+{
+  "schema": 1,
+  "phase": 2,
+  "generatedAt": "2026-12-18T11:39:00.971228Z",
+  "durationSeconds": 129,
+  "environment": {
+    "os": "\"Windows 11 专业版\" 10.0 (Build 26300)",
+    "dart": "3.14.3 (stable) (Tue Dec 8 00:01:08 2026 -0800) on \"windows_x64\"",
+    "core": "v1.19.35",
+    "coreSha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+    "geoSnapshot": "2026-12-18",
+    "admin": true,
+    "liveDataPlane": true,
+    "supplementDataPlane": true,
+    "strictRouteAb": true,
+    "strictRouteAbScope": "rule-global",
+    "isolatedWireGuardPeer": true
+  },
+  "passed": 46,
+  "failed": 0,
+  "dnsStrictRouteComparison": {
+    "offReproduced": 4,
+    "onPassed": 4,
+    "restored": 8,
+    "expectedPairs": 4,
+    "complete": true
+  },
+  "skipped": [
+    "T07 live TUN-only/dual IPv4 TCP matrix and continuity",
+    "T08 GeoIP(CN) isolated IP literal",
+    "T07 standard-user TUN denial",
+    "T08 missing region data negative case (separate from DNS A/B)",
+    "DNS A/B direct-mode pairs (covered by prior report)",
+    "Ordinary acceptance checks (separate from this focused run)"
+  ],
+  "checks": [
+    {
+      "id": "core-manifest",
+      "name": "pinned kernel and region data verified",
+      "passed": true,
+      "detail": "v1.19.35 · 区域数据 2026-12-18 sha256=c9fd94ddd922 license=GPL-3.0-only (LICENSE at tag v1.19.35)"
+    },
+    {
+      "id": "extra.baseline",
+      "name": "IPv6 TCP, IPv4/IPv6 UDP and the direct DNS sentinel reachable before takeover",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.off.tun-only.rule",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=920; endpoint=127.0.0.1:60826; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.off.tun-only.rule",
+      "name": "Control group reproduces the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=false; answer=198.18.0.5; sentinel-hits=1"
+    },
+    {
+      "id": "dns-ab.restore.off.tun-only.rule",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.on.tun-only.rule",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=4504; endpoint=127.0.0.1:55875; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.on.tun-only.rule",
+      "name": "Strict routing blocks the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=true; answer=198.18.0.5; sentinel-hits=0"
+    },
+    {
+      "id": "extra.ipv6-tcp.tun-only.rule",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.tun-only.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.tun-only.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.tun-only.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.8; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.tun-only.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.9; direct sentinel hits=0"
+    },
+    {
+      "id": "dns-ab.restore.on.tun-only.rule",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.off.dual.rule",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=10584; endpoint=127.0.0.1:52565; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.off.dual.rule",
+      "name": "Control group reproduces the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=false; answer=198.18.0.6; sentinel-hits=1"
+    },
+    {
+      "id": "dns-ab.restore.off.dual.rule",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.on.dual.rule",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=2456; endpoint=127.0.0.1:65488; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.on.dual.rule",
+      "name": "Strict routing blocks the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=true; answer=198.18.0.5; sentinel-hits=0"
+    },
+    {
+      "id": "extra.ipv6-tcp.dual.rule",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.dual.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.dual.rule",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.dual.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.6; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.dual.rule",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.7; direct sentinel hits=0"
+    },
+    {
+      "id": "dns-ab.restore.on.dual.rule",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.off.tun-only.global",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=7140; endpoint=127.0.0.1:59333; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.off.tun-only.global",
+      "name": "Control group reproduces the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=false; answer=198.18.0.5; sentinel-hits=1"
+    },
+    {
+      "id": "dns-ab.restore.off.tun-only.global",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.on.tun-only.global",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=10840; endpoint=127.0.0.1:51403; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.on.tun-only.global",
+      "name": "Strict routing blocks the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=true; answer=198.18.0.5; sentinel-hits=0"
+    },
+    {
+      "id": "extra.ipv6-tcp.tun-only.global",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.tun-only.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.tun-only.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.tun-only.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.7; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.tun-only.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.8; direct sentinel hits=0"
+    },
+    {
+      "id": "dns-ab.restore.on.tun-only.global",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.off.dual.global",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=7700; endpoint=127.0.0.1:52294; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.off.dual.global",
+      "name": "Control group reproduces the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=false; answer=198.18.0.5; sentinel-hits=1"
+    },
+    {
+      "id": "dns-ab.restore.off.dual.global",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "dns-ab.exit.on.dual.global",
+      "name": "WireGuard exit health reached via Mihomo",
+      "passed": true,
+      "detail": "peer-pid=4572; endpoint=127.0.0.1:51453; handshakes=1; health-requests=1; peer-exit=running"
+    },
+    {
+      "id": "dns-ab.on.dual.global",
+      "name": "Strict routing blocks the Windows DNS bypass",
+      "passed": true,
+      "detail": "strict-route=true; answer=198.18.0.5; sentinel-hits=0"
+    },
+    {
+      "id": "extra.ipv6-tcp.dual.global",
+      "name": "IPv6 TCP via TUN and expected outbound",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33018 bytes"
+    },
+    {
+      "id": "extra.udp-ipv4.dual.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "198.51.100.2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.udp-ipv6.dual.global",
+      "name": "UDP via TUN and expected outbound",
+      "passed": true,
+      "detail": "2001:db8::66:2 EXIT echoed the probe token"
+    },
+    {
+      "id": "extra.dns-udp53.dual.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.7; direct sentinel hits=0"
+    },
+    {
+      "id": "extra.dns-tcp53.dual.global",
+      "name": "DNS intercepted without a direct query to the reachable sentinel",
+      "passed": true,
+      "detail": "fake-ip=198.18.0.8; direct sentinel hits=0"
+    },
+    {
+      "id": "dns-ab.restore.on.dual.global",
+      "name": "Proxy, lab routes, physical DNS and direct query restored",
+      "passed": true,
+      "detail": ""
+    }
+  ]
+}

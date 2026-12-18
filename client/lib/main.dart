@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,8 @@ import 'app/desktop.dart';
 import 'app/yunxian_app.dart';
 import 'application/session_controller.dart';
 import 'infrastructure/demo/demo_engine.dart';
+import 'infrastructure/mihomo/core_locator.dart';
+import 'infrastructure/windows/windows_network_engine.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,13 +23,42 @@ Future<void> main(List<String> args) async {
       : args.contains('--demo-failure')
       ? DemoOutcome.failure
       : DemoOutcome.success;
+  NetworkEngine? engine;
+  if (demo) {
+    engine = DemoEngine(outcome: outcome);
+  } else if (Platform.isWindows) {
+    try {
+      engine = WindowsNetworkEngine(paths: AppPaths.resolve());
+    } catch (error) {
+      debugPrint('云弦本机引擎初始化失败：$error');
+    }
+  }
+  final autoReconnect = preferences?.getBool('autoReconnect') ?? true;
   runApp(
     ProviderScope(
       overrides: [
-        if (demo)
-          networkEngineProvider.overrideWithValue(DemoEngine(outcome: outcome)),
+        initialAutoReconnectProvider.overrideWithValue(autoReconnect),
+        if (engine != null) networkEngineProvider.overrideWithValue(engine),
       ],
-      child: YunxianApp(demo: demo, preferences: preferences, desktop: desktop),
+      child: YunxianApp(
+        demo: demo,
+        preferences: preferences,
+        desktop: desktop,
+        onAutoReconnectSaved: (value) {
+          unawaited(
+            (preferences?.setBool('autoReconnect', value) ??
+                    Future.value(false))
+                .then<void>(
+                  (saved) {
+                    if (!saved) debugPrint('云弦自动重连偏好写入失败');
+                  },
+                  onError: (Object error) {
+                    debugPrint('云弦自动重连偏好写入失败：$error');
+                  },
+                ),
+          );
+        },
+      ),
     ),
   );
 }

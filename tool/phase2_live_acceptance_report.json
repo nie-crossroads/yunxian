@@ -1,0 +1,352 @@
+{
+  "schema": 1,
+  "phase": 2,
+  "generatedAt": "2026-12-18T09:55:59.448759Z",
+  "durationSeconds": 90,
+  "environment": {
+    "os": "\"Windows 11 专业版\" 10.0 (Build 26300)",
+    "dart": "3.14.3 (stable) (Tue Dec 8 00:01:08 2026 -0800) on \"windows_x64\"",
+    "core": "v1.19.35",
+    "coreSha256": "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27",
+    "geoSnapshot": "2026-12-18",
+    "admin": true,
+    "liveDataPlane": true
+  },
+  "passed": 55,
+  "failed": 0,
+  "skipped": [
+    "T07 standard-user TUN denial"
+  ],
+  "checks": [
+    {
+      "id": "core-manifest",
+      "name": "pinned kernel and region data verified",
+      "passed": true,
+      "detail": "v1.19.35 · 区域数据 2026-12-18 sha256=c9fd94ddd922 license=GPL-3.0-only (LICENSE at tag v1.19.35)"
+    },
+    {
+      "id": "wg-peer",
+      "name": "controlled WireGuard exit started",
+      "passed": true,
+      "detail": "udp 127.0.0.1:54771 -> 127.0.0.1:61802"
+    },
+    {
+      "id": "T07.config-matrix",
+      "name": "9 intake x mode configs accepted by real kernel -t",
+      "passed": true,
+      "detail": "9/9"
+    },
+    {
+      "id": "F02.no-intake",
+      "name": "plan without intakes is not startable",
+      "passed": true,
+      "detail": "controller disables the button; engine rejects the plan"
+    },
+    {
+      "id": "default.registry",
+      "name": "default system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:61803"
+    },
+    {
+      "id": "default.loopback",
+      "name": "default listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={61803: 127.0.0.1, 61804: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "default.args",
+      "name": "default kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-101-1-U8U2a4TKe8k.yaml"
+    },
+    {
+      "id": "default.t08",
+      "name": "default 默认 controlled exit matrix",
+      "passed": true,
+      "detail": "cn-domain=DIRECT, lan-domain=DIRECT, unknown-domain=EXIT, ipv4-literal=EXIT, ipv6-literal=EXIT"
+    },
+    {
+      "id": "default.ready",
+      "name": "default ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.rule latency=1010 proxy=true"
+    },
+    {
+      "id": "default.traffic",
+      "name": "default real kernel counters observed",
+      "passed": true,
+      "detail": "rx=1135 tx=563"
+    },
+    {
+      "id": "default.t10",
+      "name": "default runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=19"
+    },
+    {
+      "id": "default.restore",
+      "name": "default owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "global.registry",
+      "name": "global system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:61819"
+    },
+    {
+      "id": "global.loopback",
+      "name": "global listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={61819: 127.0.0.1, 61820: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "global.args",
+      "name": "global kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-102-1-XoVHKKdxEXY.yaml"
+    },
+    {
+      "id": "global.t08",
+      "name": "global 全局 controlled exit matrix",
+      "passed": true,
+      "detail": "global-cn=EXIT, global-unknown=EXIT, global-lan=DIRECT"
+    },
+    {
+      "id": "T07.probe-smoke",
+      "name": "Lab origin, connection match and byte accounting work with the real HTTP proxy",
+      "passed": true,
+      "detail": "HTTP/Match/EXIT/32999 bytes"
+    },
+    {
+      "id": "global.ready",
+      "name": "global ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.global latency=1002 proxy=true"
+    },
+    {
+      "id": "global.traffic",
+      "name": "global real kernel counters observed",
+      "passed": true,
+      "detail": "rx=33684 tx=475"
+    },
+    {
+      "id": "global.t10",
+      "name": "global runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=16"
+    },
+    {
+      "id": "global.restore",
+      "name": "global owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "direct.registry",
+      "name": "direct system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:61833"
+    },
+    {
+      "id": "direct.loopback",
+      "name": "direct listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={61833: 127.0.0.1, 61834: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "direct.args",
+      "name": "direct kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-103-1-id42stbclzI.yaml"
+    },
+    {
+      "id": "direct.t08",
+      "name": "direct 直连 controlled exit matrix",
+      "passed": true,
+      "detail": "direct-cn=DIRECT, direct-unknown=DIRECT"
+    },
+    {
+      "id": "direct.ready",
+      "name": "direct ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.direct latency=null proxy=true"
+    },
+    {
+      "id": "direct.traffic",
+      "name": "direct real kernel counters observed",
+      "passed": true,
+      "detail": "rx=464 tx=234"
+    },
+    {
+      "id": "direct.t10",
+      "name": "direct runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=14"
+    },
+    {
+      "id": "direct.restore",
+      "name": "direct owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "default-lan-off.registry",
+      "name": "default-lan-off system proxy points at verified mixed port",
+      "passed": true,
+      "detail": "enable=REG_DWORD(1) server=127.0.0.1:61842"
+    },
+    {
+      "id": "default-lan-off.loopback",
+      "name": "default-lan-off listeners are loopback-only and controller rejects anonymous request",
+      "passed": true,
+      "detail": "ports={61842: 127.0.0.1, 61843: 127.0.0.1} controllerStatus=401"
+    },
+    {
+      "id": "default-lan-off.args",
+      "name": "default-lan-off kernel command line contains no private key or controller secret",
+      "passed": true,
+      "detail": "C:\\YunxianLab\\ProxApp\\client\\build\\windows\\x64\\runner\\Release\\core\\mihomo.exe -d <appdata>\\mihomo -f <appdata>\\runtime\\session-104-1-evm1p2yxdrc.yaml"
+    },
+    {
+      "id": "default-lan-off.t08",
+      "name": "default-lan-off 默认 controlled exit matrix",
+      "passed": true,
+      "detail": "lan-off=EXIT, cn-still-direct=DIRECT"
+    },
+    {
+      "id": "default-lan-off.ready",
+      "name": "default-lan-off ready event reports effective intake and exit latency",
+      "passed": true,
+      "detail": "mode=RouteMode.rule latency=3 proxy=true"
+    },
+    {
+      "id": "default-lan-off.traffic",
+      "name": "default-lan-off real kernel counters observed",
+      "passed": true,
+      "detail": "rx=451 tx=222"
+    },
+    {
+      "id": "default-lan-off.t10",
+      "name": "default-lan-off runtime secret config removed; logs/journal/argv contain no plaintext key",
+      "passed": true,
+      "detail": "runtimeFiles=0 logLines=14"
+    },
+    {
+      "id": "default-lan-off.restore",
+      "name": "default-lan-off owned registry items restored and recovery journal cleared",
+      "passed": true,
+      "detail": "pending=false"
+    },
+    {
+      "id": "T09.live-session",
+      "name": "a second process leaves the live session, proxy, and journal intact",
+      "passed": true,
+      "detail": "coreStillRunning=true"
+    },
+    {
+      "id": "T09.crash-recovery",
+      "name": "hard-killed app process: new process terminates orphan kernel and restores owned registry items",
+      "passed": true,
+      "detail": "leftEnabled=true journal=true coreStopped=true restored=true journalGone=true orphanAlive=false"
+    },
+    {
+      "id": "environment.privilege",
+      "name": "acceptance process privilege",
+      "passed": true,
+      "detail": "administrator: live data plane requested"
+    },
+    {
+      "id": "T08.lab-origin",
+      "name": "Both IP literals reach the isolated direct origin before takeover",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "T08.geoip-cn.tun-only",
+      "name": "CN IP literal matched GeoIP(CN) and reached the direct origin",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "T07.tun-only.rule",
+      "name": "Mode and both client types route exactly once through the expected input and exit",
+      "passed": true,
+      "detail": "CN direct-client=Tun/GeoIP(CN)/DIRECT/33008 bytes; CN system-proxy=Tun/GeoIP(CN)/DIRECT/33008 bytes; non-CN direct-client=Tun/Match/EXIT/33006 bytes; non-CN system-proxy=Tun/Match/EXIT/33006 bytes"
+    },
+    {
+      "id": "T08.geoip-cn.dual",
+      "name": "CN IP literal matched GeoIP(CN) and reached the direct origin",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "T07.dual.rule",
+      "name": "Mode and both client types route exactly once through the expected input and exit",
+      "passed": true,
+      "detail": "CN direct-client=Tun/GeoIP(CN)/DIRECT/33008 bytes; CN system-proxy=HTTP/GeoIP(CN)/DIRECT/33008 bytes; non-CN direct-client=Tun/Match/EXIT/33006 bytes; non-CN system-proxy=HTTP/Match/EXIT/33007 bytes"
+    },
+    {
+      "id": "T07.tun-only.global",
+      "name": "Mode and both client types route exactly once through the expected input and exit",
+      "passed": true,
+      "detail": "CN direct-client=Tun/Match/EXIT/33007 bytes; CN system-proxy=Tun/Match/EXIT/33007 bytes; non-CN direct-client=Tun/Match/EXIT/33007 bytes; non-CN system-proxy=Tun/Match/EXIT/33007 bytes"
+    },
+    {
+      "id": "T07.dual.global",
+      "name": "Mode and both client types route exactly once through the expected input and exit",
+      "passed": true,
+      "detail": "CN direct-client=Tun/Match/EXIT/33007 bytes; CN system-proxy=HTTP/Match/EXIT/33007 bytes; non-CN direct-client=Tun/Match/EXIT/33007 bytes; non-CN system-proxy=HTTP/Match/EXIT/33007 bytes"
+    },
+    {
+      "id": "T07.tun-only.direct",
+      "name": "Mode and both client types route exactly once through the expected input and exit",
+      "passed": true,
+      "detail": "CN direct-client=Tun/Match/DIRECT/33009 bytes; CN system-proxy=Tun/Match/DIRECT/33009 bytes; non-CN direct-client=Tun/Match/DIRECT/33009 bytes; non-CN system-proxy=Tun/Match/DIRECT/33009 bytes"
+    },
+    {
+      "id": "T07.dual.direct",
+      "name": "Mode and both client types route exactly once through the expected input and exit",
+      "passed": true,
+      "detail": "CN direct-client=Tun/Match/DIRECT/33009 bytes; CN system-proxy=HTTP/Match/DIRECT/33009 bytes; non-CN direct-client=Tun/Match/DIRECT/33009 bytes; non-CN system-proxy=HTTP/Match/DIRECT/33009 bytes"
+    },
+    {
+      "id": "T07.continuity.keep-tun",
+      "name": "Removing one input preserves the other TCP connection, kernel and counters",
+      "passed": true,
+      "detail": "Tun/Match/EXIT/33007 bytes; Tun/Match/EXIT/33007 bytes"
+    },
+    {
+      "id": "T07.continuity.keep-proxy",
+      "name": "Removing one input preserves the other TCP connection, kernel and counters",
+      "passed": true,
+      "detail": "HTTP/Match/EXIT/33007 bytes; HTTP/Match/EXIT/33007 bytes"
+    },
+    {
+      "id": "T09.lab-network-restored",
+      "name": "Lab routing and system proxy restored after the live cases",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "id": "T08.geo-missing",
+      "name": "missing region data is reported separately from an unknown target",
+      "passed": true,
+      "detail": "缺少区域数据 geosite.dat"
+    },
+    {
+      "id": "T10.file-scan",
+      "name": "no plaintext private key in any app-data file",
+      "passed": true,
+      "detail": "app-data scan complete"
+    },
+    {
+      "id": "T10.dpapi",
+      "name": "device key stored as DPAPI ciphertext",
+      "passed": true,
+      "detail": "YXK1 + DPAPI"
+    }
+  ]
+}

@@ -3,7 +3,9 @@
 /.workbuddy/
 /.codex/
 /.vscode/
+.cache/
 .idea/
+.vs/
 *.iml
 
 # OS metadata and local diagnostics
@@ -11,6 +13,13 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 *.log
+
+# Local VM media and project transfer archives
+*.vhd
+*.vhdx
+*.avhd
+*.avhdx
+/ProxApp.rar
 
 # Local credentials, signing keys, and runtime configuration
 .env
@@ -39,6 +48,13 @@ key.properties
 *.sqlite3-shm
 *.sqlite3-wal
 
+# Downloaded pinned runtime assets (manifest.json and licences stay tracked;
+# tool/fetch-pinned-assets.mjs restores the binaries and region data on demand)
+/client/assets/core/mihomo.exe
+/client/assets/core/*.mmdb
+/client/assets/core/geosite.dat
+/client/assets/core/geodata/
+/tool/wg_test_peer/*.exe
 
 # 自定义
 docs/
