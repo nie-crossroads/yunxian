@@ -1,0 +1,656 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/appearance.dart';
+import '../../application/session_controller.dart';
+import '../../domain/session.dart';
+import '../../widgets/controls.dart';
+import '../../widgets/mode_selector.dart';
+
+class Overview extends ConsumerStatefulWidget {
+  const Overview({
+    super.key,
+    required this.demo,
+    required this.inset,
+    required this.showUsage,
+    required this.showSettings,
+  });
+
+  final bool demo;
+  final double inset;
+  final VoidCallback showUsage;
+  final VoidCallback showSettings;
+
+  @override
+  ConsumerState<Overview> createState() => _OverviewState();
+}
+
+class _OverviewState extends ConsumerState<Overview> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (ref.read(sessionProvider).startedAt != null) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(sessionProvider);
+    final actions = ref.read(sessionProvider.notifier);
+    final colors = Palette.of(context);
+    final connected = state.phase == SessionPhase.running;
+    final direct = connected && state.mode == RouteMode.direct;
+    final description = !state.hasIntake
+        ? '请选择接入方式'
+        : state.error ??
+              (!widget.demo
+                  ? '请先配置个人服务器'
+                  : state.phase == SessionPhase.running
+                  ? _elapsed(state.startedAt)
+                  : '00:00:00');
+    final timer =
+        widget.demo &&
+        state.hasIntake &&
+        state.error == null &&
+        state.phase == SessionPhase.running;
+    final actionLabel = state.phase.actionLabel;
+    final seconds = state.startedAt == null
+        ? 0
+        : DateTime.now()
+              .difference(state.startedAt!)
+              .inSeconds
+              .clamp(0, 1 << 30);
+    final simulatedMB = connected ? seconds * 13.92 : 0.0;
+    final total = simulatedMB >= 1000
+        ? (simulatedMB / 1000).toStringAsFixed(2)
+        : simulatedMB.toStringAsFixed(2);
+    final totalUnit = simulatedMB >= 1000 ? 'GB' : 'MB';
+    final endpoint = direct
+        ? '直连模式 · 服务器未使用'
+        : widget.demo
+        ? 'Oracle Cloud  /  WireGuard'
+        : '添加本人部署的服务器后可连接';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, size) {
+            final art =
+                'assets/${colors.dark ? 'night' : 'day'}'
+                '${size.maxWidth < 610 ? '-narrow' : ''}.png';
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: ColorFiltered(
+                    colorFilter: ColorFilter.mode(
+                      connected
+                          ? Colors.transparent
+                          : colors.panel.withValues(alpha: .27),
+                      BlendMode.srcOver,
+                    ),
+                    child: Image.asset(
+                      art,
+                      fit: BoxFit.fill,
+                      excludeFromSemantics: true,
+                    ),
+                  ),
+                ),
+                Container(
+                  width: double.infinity,
+                  constraints: BoxConstraints(
+                    minHeight: size.maxWidth < 610 ? 210 : 240,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 23,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 113,
+                        height: 113,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          clipBehavior: Clip.none,
+                          children: [
+                            Positioned(
+                              left: -12,
+                              top: -12,
+                              right: -12,
+                              bottom: -12,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(
+                                      alpha: colors.dark ? .22 : .56,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 113,
+                              height: 113,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: .55),
+                                ),
+                              ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: actions.canToggle
+                                      ? null
+                                      : colors.panel.withValues(alpha: .85),
+                                  gradient: actions.canToggle
+                                      ? const LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            Color(0xff2cc8af),
+                                            Color(0xff008e81),
+                                          ],
+                                          stops: [0, .78],
+                                        )
+                                      : null,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: .9),
+                                    width: 3,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: actions.canToggle
+                                          ? const Color(0x4a116e65)
+                                          : colors.panel.withValues(alpha: .3),
+                                      blurRadius: 19,
+                                      spreadRadius: -6,
+                                      offset: const Offset(0, 9),
+                                    ),
+                                  ],
+                                ),
+                                child: IconButton(
+                                  tooltip: actionLabel,
+                                  onPressed: actions.canToggle
+                                      ? actions.toggle
+                                      : null,
+                                  color: Colors.white,
+                                  disabledColor: colors.muted,
+                                  iconSize: 44,
+                                  icon: Icon(
+                                    state.phase == SessionPhase.connecting
+                                        ? Icons.close
+                                        : Icons.power_settings_new,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 13),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          state.label,
+                          style: TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.8,
+                            color: colors.ink,
+                          ),
+                        ),
+                      ),
+                      if (!widget.demo && state.hasIntake)
+                        TextButton(
+                          onPressed: widget.showSettings,
+                          child: Text(description),
+                        )
+                      else
+                        Text(
+                          description,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: colors.ink.withValues(alpha: .76),
+                            fontSize: timer ? 15 : 14,
+                            letterSpacing: timer ? 1.2 : 0,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(widget.inset, 0, widget.inset, 0),
+          child: Column(
+            children: [
+              ControlRow(
+                label: widget.demo ? '东京 · 个人服务器' : '未配置服务器',
+                titleSize: 16,
+                subtitle: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: Detail(endpoint)),
+                    if (widget.demo && connected && !direct)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 10),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.signal_cellular_alt,
+                              size: 13,
+                              color: colors.accent,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '38 ms',
+                              style: TextStyle(
+                                color: colors.accent,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                icon: Icons.cloud_outlined,
+                control: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 20,
+                  children: [
+                    LabeledSwitch(
+                      '系统代理',
+                      state.proxy,
+                      (value) => actions.select(proxy: value),
+                      showLabel: true,
+                    ),
+                    LabeledSwitch(
+                      '虚拟网卡',
+                      state.tun,
+                      (value) => actions.select(tun: value),
+                      showLabel: true,
+                    ),
+                  ],
+                ),
+              ),
+              ControlRow(
+                label: '分流模式',
+                titleSize: 16,
+                stackBelow: 640,
+                description: state.mode.description,
+                icon: Icons.alt_route,
+                control: const ModeSelector(),
+              ),
+              const SizedBox(height: 15),
+              LayoutBuilder(
+                builder: (context, size) {
+                  final stats = [
+                    _Stat(
+                      label: '下载速率',
+                      icon: Icons.arrow_downward,
+                      value: connected ? '12.68' : '0.00',
+                      unit: 'MB/s',
+                      color: colors.accent,
+                      spark: connected ? _downloadSpark : null,
+                    ),
+                    _Stat(
+                      label: '上传速率',
+                      icon: Icons.arrow_upward,
+                      value: connected ? '1.24' : '0.00',
+                      unit: 'MB/s',
+                      color: colors.upload,
+                      spark: connected ? _uploadSpark : null,
+                    ),
+                    _Stat(
+                      label: '本次流量',
+                      icon: Icons.show_chart,
+                      value: total,
+                      unit: totalUnit,
+                      trailing: IconButton(
+                        tooltip: '查看流量明细',
+                        onPressed: widget.showUsage,
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.control,
+                          foregroundColor: colors.ink,
+                          minimumSize: const Size(38, 38),
+                          fixedSize: const Size(38, 38),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: const Icon(Icons.arrow_forward, size: 18),
+                      ),
+                    ),
+                  ];
+                  final narrow = MediaQuery.sizeOf(context).width <= 660;
+                  if (narrow) {
+                    return Row(
+                      children: [
+                        for (final stat in stats)
+                          Expanded(
+                            child: _CompactStat(
+                              label: stat.label,
+                              icon: stat.icon,
+                              value: stat.value,
+                              unit: stat.unit,
+                              color: stat.color,
+                            ),
+                          ),
+                      ],
+                    );
+                  }
+                  if (MediaQuery.textScalerOf(context).scale(14) > 18) {
+                    return Column(
+                      children: [
+                        for (final stat in stats) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: stat,
+                          ),
+                          if (stat != stats.last) const Divider(),
+                        ],
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      for (var index = 0; index < stats.length; index++) ...[
+                        if (index > 0)
+                          SizedBox(
+                            height: 54,
+                            child: VerticalDivider(
+                              width: 32,
+                              color: colors.line,
+                            ),
+                          ),
+                        Expanded(child: stats[index]),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _elapsed(DateTime? startedAt) {
+    final elapsed = startedAt == null
+        ? Duration.zero
+        : DateTime.now().difference(startedAt);
+    return [
+      elapsed.inHours,
+      elapsed.inMinutes.remainder(60),
+      elapsed.inSeconds.remainder(60),
+    ].map((part) => part.toString().padLeft(2, '0')).join(':');
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({
+    required this.label,
+    required this.icon,
+    required this.value,
+    required this.unit,
+    this.color,
+    this.spark,
+    this.trailing,
+  });
+
+  final String label;
+  final IconData icon;
+  final String value;
+  final String unit;
+  final Color? color;
+  final List<double>? spark;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Palette.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showSpark = spark != null && color != null;
+        final compact = constraints.maxWidth < 200;
+        final sparkWidth = showSpark
+            ? math.min(
+                106.0,
+                math.max(42.0, constraints.maxWidth * (compact ? .30 : .42)),
+              )
+            : 0.0;
+        return Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 5,
+                    children: [
+                      Icon(icon, color: color ?? colors.muted, size: 16),
+                      Text(
+                        label,
+                        style: TextStyle(color: colors.muted, fontSize: 14),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.end,
+                    spacing: 7,
+                    children: [
+                      Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: compact ? 26 : 30,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -.9,
+                          height: 1.2,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Detail(unit),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (showSpark) ...[
+              SizedBox(width: compact ? 8 : 10),
+              SizedBox(
+                width: sparkWidth,
+                height: 42,
+                child: CustomPaint(painter: _TrendPainter(color!, spark!)),
+              ),
+            ],
+            if (trailing != null) trailing!,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _CompactStat extends StatelessWidget {
+  const _CompactStat({
+    required this.label,
+    required this.icon,
+    required this.value,
+    required this.unit,
+    this.color,
+  });
+
+  final String label;
+  final IconData icon;
+  final String value;
+  final String unit;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Palette.of(context);
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: color ?? colors.muted, size: 15),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: colors.muted, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -.6,
+              height: 1.2,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        Detail(unit, size: 12),
+      ],
+    );
+  }
+}
+
+const _downloadSpark = <double>[
+  5.0,
+  11,
+  10,
+  20,
+  17,
+  12,
+  24,
+  17,
+  18,
+  14,
+  22,
+  33,
+  24,
+  27,
+  16,
+  15,
+  18,
+  28,
+  19,
+  25,
+  37,
+  29,
+  33,
+  21,
+];
+const _uploadSpark = <double>[
+  5.0,
+  11,
+  6,
+  9,
+  7,
+  15,
+  11,
+  17,
+  12,
+  16,
+  27,
+  21,
+  20,
+  13,
+  16,
+  10,
+  13,
+  7,
+  16,
+  21,
+  15,
+  19,
+  15,
+  27,
+];
+
+class _TrendPainter extends CustomPainter {
+  const _TrendPainter(this.color, this.values);
+  final Color color;
+  final List<double> values;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 106;
+    final sy = size.height / 42;
+    final line = Path();
+    for (var i = 0; i < values.length; i++) {
+      final x = i * 106 / (values.length - 1) * sx;
+      final y = (41 - values[i]) * sy;
+      if (i == 0) {
+        line.moveTo(x, y);
+      } else {
+        line.lineTo(x, y);
+      }
+    }
+    final fill = Path.from(line)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      fill,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: .24), color.withValues(alpha: 0)],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TrendPainter oldDelegate) =>
+      color != oldDelegate.color || values != oldDelegate.values;
+}

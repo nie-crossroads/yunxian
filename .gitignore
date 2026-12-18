@@ -1,0 +1,45 @@
+# Local toolchains and workspace state
+/.flutter-sdk/
+/.workbuddy/
+/.codex/
+/.vscode/
+.idea/
+*.iml
+
+# OS metadata and local diagnostics
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+
+# Local credentials, signing keys, and runtime configuration
+.env
+.env.*
+!.env.example
+!.env.sample
+*.local.json
+*.local.yaml
+*.local.yml
+*.key
+*.pem
+*.pfx
+*.p12
+*.jks
+*.keystore
+key.properties
+
+# Local application data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+
+# 自定义
+docs/
+preview/
