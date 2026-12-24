@@ -61,6 +61,7 @@ class SessionPlan {
     required this.proxy,
     required this.lan,
     this.serverId,
+    this.rulesVersion = 0,
   });
 
   final int sessionId;
@@ -73,6 +74,10 @@ class SessionPlan {
   /// Chosen server profile. Null is valid only for [RouteMode.direct].
   final String? serverId;
 
+  /// Policy rule set version compiled into the kernel configuration. A change
+  /// while connected restarts the kernel with the new rule set.
+  final int rulesVersion;
+
   bool get needsServer => mode != RouteMode.direct;
   bool get hasIntake => tun || proxy;
 
@@ -84,6 +89,7 @@ class SessionPlan {
     'proxy': proxy,
     'lan': lan,
     if (serverId != null) 'serverId': serverId,
+    'rulesVersion': rulesVersion,
   };
 }
 

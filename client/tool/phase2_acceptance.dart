@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:yunxian/application/engine.dart';
 import 'package:yunxian/domain/engine.dart';
+import 'package:yunxian/domain/rules.dart';
 import 'package:yunxian/domain/server.dart';
 import 'package:yunxian/domain/session.dart';
 import 'package:yunxian/infrastructure/mihomo/control_client.dart';
@@ -24,6 +25,7 @@ import 'package:yunxian/infrastructure/platform/system_proxy.dart';
 import 'package:yunxian/infrastructure/platform/windows_process.dart';
 import 'package:yunxian/infrastructure/platform/windows_registry.dart';
 import 'package:yunxian/infrastructure/security/device_key_store.dart';
+import 'package:yunxian/infrastructure/storage/rule_repository.dart';
 import 'package:yunxian/infrastructure/storage/server_repository.dart';
 import 'package:yunxian/infrastructure/windows/windows_network_engine.dart';
 
@@ -109,6 +111,7 @@ Future<void> main(List<String> args) async {
       '$repo${Platform.pathSeparator}.cache${Platform.pathSeparator}wg-peer.exe';
   final dnsAbRemaining = args.contains('--strict-route-ab-remaining');
   final wireGuardSmoke = args.contains('--wireguard-fixture-smoke');
+  final phase4Rules = args.contains('--phase4-rules');
   final strictRouteAb = args.contains('--strict-route-ab') || dnsAbRemaining;
   final supplement = args.contains('--supplement-data-plane') || strictRouteAb;
   if (wireGuardSmoke && (supplement || args.contains('--live-data-plane'))) {
@@ -119,7 +122,9 @@ Future<void> main(List<String> args) async {
   final reportPath =
       arg('report') ??
       '$repo${Platform.pathSeparator}tool${Platform.pathSeparator}'
-          '${wireGuardSmoke
+          '${phase4Rules
+              ? 'phase4_rules_report.json'
+              : wireGuardSmoke
               ? 'phase2_wireguard_fixture_smoke.json'
               : dnsAbRemaining
               ? 'phase2_dns_strict_route_ab_remaining_report.json'
@@ -335,6 +340,150 @@ Future<void> main(List<String> args) async {
         fixture.process.kill();
         await fixture.process.exitCode.timeout(const Duration(seconds: 5));
       }
+    }
+
+    if (phase4Rules) {
+      await withIsolatedPeer((evidence, reachedHealth) async {
+        const conflictHost = 'conflict-phase4.test';
+        const directHost = 'direct-phase4.test';
+        final rules = JsonRuleRepository(paths.rulesFile);
+        final adapter = SystemProxyAdapter(_memoryRegistry());
+        final engine = WindowsNetworkEngine(
+          paths: paths,
+          rules: rules,
+          proxy: adapter,
+          hosts: {conflictHost: exitV4, directHost: '127.0.0.1'},
+          tickInterval: const Duration(milliseconds: 150),
+        );
+        var set = upsertRule(
+          const PolicyRuleSet(),
+          kind: RuleKind.application,
+          target: 'curl.exe',
+          action: RuleAction.server,
+        );
+        final appId = set.rules.single.id;
+        for (final host in [conflictHost, directHost]) {
+          set = upsertRule(
+            set,
+            kind: RuleKind.domain,
+            target: host,
+            action: RuleAction.direct,
+            match: DomainMatch.exact,
+          );
+        }
+        Future<void> activate(int revision) async {
+          await rules.save(set);
+          await engine.activate(
+            SessionPlan(
+              sessionId: 1,
+              revision: revision,
+              rulesVersion: set.version,
+              mode: RouteMode.rule,
+              tun: false,
+              proxy: true,
+              lan: false,
+            ),
+          );
+        }
+
+        Future<void> probe(
+          String id,
+          String host,
+          int port,
+          String rule,
+          String outbound,
+          String marker,
+        ) async {
+          final mixedPort = (await engine.journal.load())!.mixedPort!;
+          final pending = engine.events
+              .where(
+                (event) =>
+                    event is EngineTrafficEvent &&
+                    event.connections.any(
+                      (connection) => connection.host == host,
+                    ),
+              )
+              .cast<EngineTrafficEvent>()
+              .first
+              .timeout(const Duration(seconds: 8));
+          final request = Process.run('curl.exe', [
+            '--silent',
+            '--show-error',
+            '--fail',
+            '--max-time',
+            '9',
+            '--proxy',
+            'http://127.0.0.1:$mixedPort',
+            '--noproxy',
+            'unused.invalid',
+            'http://$host:$port/lab/$id',
+          ]);
+          try {
+            final sample = await pending;
+            final connection = sample.connections.firstWhere(
+              (item) => item.host == host,
+            );
+            final result = await request;
+            final ruleMatches =
+                connection.rule.toLowerCase() == rule.toLowerCase();
+            rec.check(
+              id,
+              'request route, kernel rule and application attribution',
+              result.exitCode == 0 &&
+                  '${result.stdout}'.startsWith('$marker|/lab/$id|') &&
+                  ruleMatches &&
+                  connection.outbound == outbound &&
+                  connection.app == 'curl.exe',
+              'rule=${connection.reasonLabel}; outbound=${connection.outbound}; '
+                  'app=${connection.app}; curl_exit=${result.exitCode}',
+            );
+          } catch (error) {
+            final result = await request;
+            rec.check(
+              id,
+              'kernel connection sample',
+              false,
+              '$error; curl_exit=${result.exitCode}; ${result.stderr}',
+            );
+          }
+        }
+
+        try {
+          await activate(1);
+          rec.check(
+            'T12.health',
+            'controlled WireGuard health check',
+            reachedHealth(),
+            evidence(),
+          );
+          await probe(
+            'T12.application-priority',
+            conflictHost,
+            8080,
+            'ProcessName',
+            'YUNXIAN-EXIT',
+            'EXIT',
+          );
+          set = setRuleEnabled(set, appId, false);
+          await activate(2);
+          await probe(
+            'T12.domain-after-edit',
+            directHost,
+            directPort,
+            'Domain',
+            'DIRECT',
+            'DIRECT',
+          );
+        } finally {
+          final recovery = await engine.stop(1);
+          rec.check(
+            'T12.cleanup',
+            'kernel and isolated proxy settings restored',
+            recovery?.hasPending == false && !await paths.journalFile.exists(),
+          );
+        }
+      });
+      return;
     }
 
     if (strictRouteAb) {
@@ -1038,55 +1187,59 @@ Future<void> main(List<String> args) async {
         await engine.stop(501);
       }
 
-      final dualRegistry = _memoryRegistry();
-      final dual = WindowsNetworkEngine(
-        paths: paths,
-        proxy: SystemProxyAdapter(dualRegistry),
-        hosts: {'probe-unknown-9f3c.com': exitV4},
-        tickInterval: const Duration(milliseconds: 200),
-      );
-      try {
-        await dual.activate(
-          const SessionPlan(
-            sessionId: 502,
-            revision: 1,
-            mode: RouteMode.rule,
-            tun: true,
-            proxy: true,
-            lan: true,
-          ),
+      // Use a fresh peer to isolate TUN permission from earlier WireGuard sessions.
+      await withIsolatedPeer((evidence, reachedHealth) async {
+        final dualRegistry = _memoryRegistry();
+        final dual = WindowsNetworkEngine(
+          paths: paths,
+          proxy: SystemProxyAdapter(dualRegistry),
+          hosts: {'probe-unknown-9f3c.com': exitV4},
+          tickInterval: const Duration(milliseconds: 200),
         );
-        rec.check(
-          'T07.dual',
-          'dual intake TUN failure must not report success',
-          false,
-          'activate succeeded',
-        );
-      } on EngineFailure catch (failure) {
-        final runtimeLeft = paths.runtimeDir.existsSync()
-            ? paths.runtimeDir.listSync()
-            : const [];
-        final journalGone =
-            await RecoveryJournal(paths.journalFile).load() == null;
-        final clean =
-            failure.code == FailureCode.permissionDenied &&
-            failure.recovery?.hasPending == false &&
-            dualRegistry.read(internetSettingsKey, 'ProxyEnable') ==
-                const RegistryValue.dword(0) &&
-            dualRegistry.read(internetSettingsKey, 'ProxyServer') ==
-                const RegistryValue.string(oldServer) &&
-            dualRegistry.read(internetSettingsKey, 'ProxyOverride') == null &&
-            runtimeLeft.isEmpty &&
-            journalGone;
-        rec.check(
-          'T07.dual',
-          'dual intake TUN failure reports cause and restores owned settings',
-          clean,
-          'code=${failure.code.id} recovery=${failure.recovery?.summary}',
-        );
-      } finally {
-        await dual.stop(502);
-      }
+        try {
+          await dual.activate(
+            const SessionPlan(
+              sessionId: 502,
+              revision: 1,
+              mode: RouteMode.rule,
+              tun: true,
+              proxy: true,
+              lan: true,
+            ),
+          );
+          rec.check(
+            'T07.dual',
+            'dual intake TUN failure must not report success',
+            false,
+            'activate succeeded',
+          );
+        } on EngineFailure catch (failure) {
+          final runtimeLeft = paths.runtimeDir.existsSync()
+              ? paths.runtimeDir.listSync()
+              : const [];
+          final journalGone =
+              await RecoveryJournal(paths.journalFile).load() == null;
+          final clean =
+              reachedHealth() &&
+              failure.code == FailureCode.permissionDenied &&
+              failure.recovery?.hasPending == false &&
+              dualRegistry.read(internetSettingsKey, 'ProxyEnable') ==
+                  const RegistryValue.dword(0) &&
+              dualRegistry.read(internetSettingsKey, 'ProxyServer') ==
+                  const RegistryValue.string(oldServer) &&
+              dualRegistry.read(internetSettingsKey, 'ProxyOverride') == null &&
+              runtimeLeft.isEmpty &&
+              journalGone;
+          rec.check(
+            'T07.dual',
+            'dual intake TUN failure reports cause and restores owned settings',
+            clean,
+            'code=${failure.code.id} recovery=${failure.recovery?.summary}; ${evidence()}',
+          );
+        } finally {
+          await dual.stop(502);
+        }
+      });
     }
 
     if (supplement) {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../domain/routing.dart';
+import '../../domain/rules.dart';
 import '../../domain/server.dart';
 import '../../domain/session.dart';
 
@@ -16,6 +17,7 @@ String buildMihomoConfig({
   required String controllerSecret,
   Map<String, String> hosts = const {},
   String logLevel = 'info',
+  PolicyRuleSet? rules,
 }) {
   if (mixedPort < 1 || mixedPort > 65535) {
     throw ArgumentError.value(mixedPort, 'mixedPort');
@@ -53,7 +55,9 @@ String buildMihomoConfig({
   line('secret: ${q(controllerSecret)}');
   line('unified-delay: false');
   line('tcp-concurrent: true');
-  line('find-process-mode: off');
+  // `always` resolves the owning process for every accepted connection so the
+  // rules page can target applications and usage statistics can group by app.
+  line('find-process-mode: always');
   // Use the pinned Country.mmdb for GEOIP and geosite.dat for GEOSITE.
   line('geodata-mode: false');
   line('geo-auto-update: false');
@@ -143,6 +147,7 @@ String buildMihomoConfig({
   for (final rule in buildKernelRules(
     mode: plan.mode,
     effectiveLan: plan.lan,
+    rules: rules,
   )) {
     line('  - ${q(rule)}');
   }

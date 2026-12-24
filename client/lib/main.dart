@@ -8,14 +8,39 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/desktop.dart';
 import 'app/yunxian_app.dart';
+import 'application/rules_controller.dart';
 import 'application/session_controller.dart';
+import 'application/usage_controller.dart';
 import 'infrastructure/demo/demo_engine.dart';
 import 'infrastructure/mihomo/core_locator.dart';
+import 'infrastructure/platform/single_instance.dart';
+import 'infrastructure/storage/rule_repository.dart';
+import 'infrastructure/storage/usage_store.dart';
 import 'infrastructure/windows/windows_network_engine.dart';
+
+// Kept alive for the lifetime of the process so the lock is not released.
+// ignore: unused_element
+SingleInstanceLock? _instanceLock;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final demo = args.contains('--demo');
+  AppPaths? paths;
+  try {
+    paths = AppPaths.resolve();
+  } catch (error) {
+    debugPrint('云弦应用目录解析失败：$error');
+  }
+  if (Platform.isWindows && paths != null) {
+    final lock = SingleInstanceLock(paths.instanceLockFile);
+    try {
+      if (!lock.tryAcquire()) exit(0);
+      _instanceLock = lock;
+    } on FileSystemException catch (error) {
+      debugPrint('云弦无法锁定应用目录：${error.osError?.message ?? error.message}');
+      paths = null;
+    }
+  }
   final preferences = await _loadPreferences();
   final desktop = await _configureWindow(demo);
   final outcome = args.contains('--demo-timeout')
@@ -26,19 +51,31 @@ Future<void> main(List<String> args) async {
   NetworkEngine? engine;
   if (demo) {
     engine = DemoEngine(outcome: outcome);
-  } else if (Platform.isWindows) {
+  } else if (Platform.isWindows && paths != null) {
     try {
-      engine = WindowsNetworkEngine(paths: AppPaths.resolve());
+      engine = WindowsNetworkEngine(paths: paths);
     } catch (error) {
       debugPrint('云弦本机引擎初始化失败：$error');
     }
   }
   final autoReconnect = preferences?.getBool('autoReconnect') ?? true;
+  final retention = switch (preferences?.getInt('retentionDays')) {
+    0 => 0,
+    90 => 90,
+    _ => 30,
+  };
   runApp(
     ProviderScope(
       overrides: [
         initialAutoReconnectProvider.overrideWithValue(autoReconnect),
+        initialRetentionProvider.overrideWithValue(retention),
         if (engine != null) networkEngineProvider.overrideWithValue(engine),
+        if (!demo && paths != null) ...[
+          ruleRepositoryProvider.overrideWithValue(
+            JsonRuleRepository(paths.rulesFile),
+          ),
+          usageStoreProvider.overrideWithValue(UsageStore(paths.usageFile)),
+        ],
       ],
       child: YunxianApp(
         demo: demo,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../domain/engine.dart';
 import '../domain/session.dart';
+import '../domain/usage.dart';
 
 /// Runtime events sent by an engine after [NetworkEngine.activate] was called.
 sealed class EngineEvent {
@@ -21,6 +22,7 @@ class EngineReadyEvent extends EngineEvent {
     required this.effectiveProxy,
     this.latencyMs,
     this.serverLabel,
+    this.streamId = '',
     this.intakeWarning,
   });
 
@@ -29,6 +31,9 @@ class EngineReadyEvent extends EngineEvent {
   final bool effectiveProxy;
   final int? latencyMs;
   final String? serverLabel;
+
+  /// Identifies the kernel sampling stream started with this activation.
+  final String streamId;
 
   /// The shared session stayed up, but an input could not be fully released.
   final EngineFailure? intakeWarning;
@@ -39,9 +44,34 @@ class EngineTrafficEvent extends EngineEvent {
     required super.sessionId,
     required super.revision,
     required this.traffic,
+    this.streamId = '',
+    this.sequence = 0,
+    this.startedAt,
+    this.sampledAt,
+    this.rxDelta = 0,
+    this.txDelta = 0,
+    this.connections = const [],
+    this.appDeltas = const [],
   });
 
   final TrafficSnapshot traffic;
+
+  /// Identifies one kernel sampling stream. Sequence numbers are monotonic
+  /// inside a stream and let the ledger drop duplicate deliveries.
+  final String streamId;
+  final int sequence;
+  final DateTime? startedAt;
+  final DateTime? sampledAt;
+
+  /// Byte deltas of this sample, using the new total after a counter resets.
+  final int rxDelta;
+  final int txDelta;
+
+  /// Live connections from the same sample; shown only in memory.
+  final List<ActiveConnection> connections;
+
+  /// Per-application byte deltas since the previous sample.
+  final List<AppTrafficDelta> appDeltas;
 }
 
 /// The kernel exited unexpectedly or an established exit became unusable.

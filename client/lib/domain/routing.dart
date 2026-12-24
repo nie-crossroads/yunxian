@@ -1,8 +1,9 @@
+import 'rules.dart';
 import 'session.dart';
 
 /// Pure-Dart description of the rule order compiled for the kernel.
-/// Phase 2 covers regional routing, LAN bypass and the three modes; application
-/// and custom-domain policy rules arrive in phase 4 before `GEOSITE,cn`.
+/// LAN bypass is emitted first, then phase-4 application and custom-domain
+/// rules, then regional classification and the final fallback.
 const String proxyOutbound = 'YUNXIAN-EXIT';
 const String proxyGroup = 'YUNXIAN';
 
@@ -22,44 +23,71 @@ const List<String> lanDomainSuffixes = ['local', 'lan', 'home.arpa'];
 /// Ordered rules in Mihomo syntax for the given mode and LAN preference.
 /// LAN bypass is emitted before the mode decision, so global mode keeps LAN
 /// traffic direct while direct mode still routes everything direct.
+/// Custom rules are only active in [RouteMode.rule]; global and direct pause
+/// them while keeping the saved configuration.
 List<String> buildKernelRules({
   required RouteMode mode,
   required bool effectiveLan,
+  PolicyRuleSet? rules,
 }) {
-  final rules = <String>[];
+  final list = <String>[];
+  final lan = <String>[];
   if (effectiveLan) {
     for (final cidr in lanV4Cidrs) {
-      rules.add('IP-CIDR,$cidr,DIRECT,no-resolve');
+      lan.add('IP-CIDR,$cidr,DIRECT,no-resolve');
     }
     for (final cidr in lanV6Cidrs) {
-      rules.add('IP-CIDR6,$cidr,DIRECT,no-resolve');
+      lan.add('IP-CIDR6,$cidr,DIRECT,no-resolve');
     }
     for (final suffix in lanDomainSuffixes) {
-      rules.add('DOMAIN-SUFFIX,$suffix,DIRECT');
+      lan.add('DOMAIN-SUFFIX,$suffix,DIRECT');
     }
-    rules.add('GEOSITE,private,DIRECT');
+    lan.add('GEOSITE,private,DIRECT');
   }
+  list.addAll(lan);
   switch (mode) {
     case RouteMode.direct:
-      rules.add('MATCH,DIRECT');
+      list.add('MATCH,DIRECT');
     case RouteMode.global:
-      rules.add('MATCH,$proxyOutbound');
+      list.add('MATCH,$proxyOutbound');
     case RouteMode.rule:
-      rules.add('GEOSITE,cn,DIRECT');
-      rules.add('GEOIP,CN,DIRECT');
-      rules.add('MATCH,$proxyOutbound');
+      if (rules != null) {
+        for (final rule in rules.rules) {
+          if (rule.kind == RuleKind.application) {
+            list.addAll(rule.kernelRules(proxyOutbound));
+          }
+        }
+        for (final rule in rules.rules) {
+          if (rule.kind == RuleKind.domain) {
+            list.addAll(rule.kernelRules(proxyOutbound));
+          }
+        }
+      }
+      list.add('GEOSITE,cn,DIRECT');
+      list.add('GEOIP,CN,DIRECT');
+      list.add('MATCH,$proxyOutbound');
   }
-  return rules;
+  return list;
 }
 
 /// Human-readable explanation of why an outbound was chosen. Used by tests and
-/// the phase-4 hit-reason UI; unknown targets fall back to the server in
-/// default mode, matching the kernel's `MATCH` rule.
+/// the hit-reason UI; unknown targets fall back to the server in default mode,
+/// matching the kernel's `MATCH` rule.
 class RouteDecision {
-  const RouteDecision(this.direct, this.rule, this.reason);
+  const RouteDecision(
+    this.direct,
+    this.rule,
+    this.reason, {
+    this.ruleId,
+    this.ruleLabel,
+  });
   final bool direct;
   final String rule;
   final String reason;
+
+  /// Matched policy rule id/label when a phase-4 rule decided the route.
+  final String? ruleId;
+  final String? ruleLabel;
 }
 
 RouteDecision explainRoute({
@@ -67,9 +95,11 @@ RouteDecision explainRoute({
   required bool effectiveLan,
   bool isLan = false,
   String? domain,
+  String? processName,
   bool domainInChinaList = false,
   bool ipInChina = false,
   bool ipKnown = true,
+  PolicyRuleSet? rules,
 }) {
   if (effectiveLan) {
     if (isLan) return const RouteDecision(true, 'lan', '局域网直连已开启');
@@ -84,6 +114,44 @@ RouteDecision explainRoute({
   }
   if (mode == RouteMode.global) {
     return const RouteDecision(false, 'global', '全局模式经个人服务器');
+  }
+  final normalizedProcess = processName == null
+      ? null
+      : normalizeProcessName(processName);
+  final normalizedDomain = domain?.trim().toLowerCase().replaceFirst(
+    RegExp(r'\.$'),
+    '',
+  );
+  if (rules != null) {
+    for (final rule in rules.rules) {
+      if (!rule.enabled || rule.kind != RuleKind.application) continue;
+      if (rule.action == RuleAction.followDefault) continue;
+      if (normalizedProcess == null || rule.target != normalizedProcess) {
+        continue;
+      }
+      final direct = rule.action == RuleAction.direct;
+      return RouteDecision(
+        direct,
+        'process:${rule.target}',
+        '应用 ${rule.target} 指定${rule.action.label}',
+        ruleId: rule.id,
+        ruleLabel: rule.targetLabel,
+      );
+    }
+    if (normalizedDomain != null && normalizedDomain.isNotEmpty) {
+      for (final rule in rules.rules) {
+        if (!rule.enabled || rule.kind != RuleKind.domain) continue;
+        if (!rule.matchesDomain(normalizedDomain)) continue;
+        final direct = rule.action == RuleAction.direct;
+        return RouteDecision(
+          direct,
+          'domain:${rule.targetLabel}',
+          '自定义域名 ${rule.targetLabel} 指定${rule.action.label}',
+          ruleId: rule.id,
+          ruleLabel: rule.targetLabel,
+        );
+      }
+    }
   }
   if (domainInChinaList) {
     return const RouteDecision(true, 'geosite:cn', '域名为中国大陆分类');

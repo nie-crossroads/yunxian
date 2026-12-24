@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../application/session_controller.dart';
+import '../application/usage_controller.dart';
 import '../domain/session.dart';
 import '../features/overview/overview.dart';
 import '../features/rules/rules_page.dart';
@@ -26,7 +27,7 @@ final processExitProvider = Provider<void Function(int exitCode)>(
   (ref) => exit,
 );
 
-class YunxianApp extends StatefulWidget {
+class YunxianApp extends ConsumerStatefulWidget {
   const YunxianApp({
     super.key,
     required this.demo,
@@ -41,10 +42,10 @@ class YunxianApp extends StatefulWidget {
   final ValueChanged<bool>? onAutoReconnectSaved;
 
   @override
-  State<YunxianApp> createState() => _YunxianAppState();
+  ConsumerState<YunxianApp> createState() => _YunxianAppState();
 }
 
-class _YunxianAppState extends State<YunxianApp> {
+class _YunxianAppState extends ConsumerState<YunxianApp> {
   late bool _dark = widget.preferences?.getBool('dark') ?? false;
   late int _retention = switch (widget.preferences?.getInt('retentionDays')) {
     0 => 0,
@@ -77,6 +78,9 @@ class _YunxianAppState extends State<YunxianApp> {
       onRetentionChanged: (value) {
         setState(() => _retention = value);
         _save(widget.preferences?.setInt('retentionDays', value));
+        if (!widget.demo) {
+          unawaited(ref.read(usageProvider.notifier).setRetention(value));
+        }
       },
     ),
   );

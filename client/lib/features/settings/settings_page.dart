@@ -1,7 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/session_controller.dart';
+import '../../application/usage_controller.dart';
+import '../../infrastructure/mihomo/geo_updater.dart';
 import '../../infrastructure/windows/windows_network_engine.dart';
 import '../../widgets/controls.dart';
 import 'server_settings_page.dart';
@@ -72,11 +77,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         ControlRow(
           label: '统计保留时间',
+          description: widget.demo ? null : '缩短保留期前会先说明将被清除的历史；不保留时仍显示实时流量',
           control: Picker<int>(
             label: '统计保留时间',
             options: const {30: '30 天', 90: '90 天', 0: '不保留'},
             value: widget.retention,
-            onChanged: widget.onRetentionChanged,
+            onChanged: _changeRetention,
           ),
         ),
         if (!widget.demo)
@@ -105,6 +111,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   )
                 : const Detail('已处理'),
           ),
+        if (!widget.demo && networkEngine is WindowsNetworkEngine)
+          ControlRow(
+            label: '区域数据',
+            description: '校验失败或更新中断时保留上一版已验证的数据，并明确提示当前可用版本',
+            control: TextButton(
+              onPressed: () => _openGeoDialog(networkEngine),
+              child: const Text('更新区域数据'),
+            ),
+          ),
         ControlRow(
           label: '服务器',
           description: widget.demo
@@ -121,6 +136,212 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: const Text('服务器配置'),
                 )
               : Detail(widget.demo ? '东京 · 演示数据' : '未配置'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _changeRetention(int value) async {
+    if (value == widget.retention) return;
+    if (widget.demo) {
+      widget.onRetentionChanged(value);
+      return;
+    }
+    final shortening =
+        value == 0 || (widget.retention > 0 && value < widget.retention);
+    if (!shortening) {
+      widget.onRetentionChanged(value);
+      return;
+    }
+    final usage = ref.read(usageProvider.notifier);
+    await usage.ready;
+    if (!mounted) return;
+    final removed = usage.previewRetentionChange(value);
+    final detail = value == 0
+        ? (removed.isEmpty
+              ? '设为“不保留”后，历史统计不会写入本机；当前没有已保存的历史。实时流量仍可使用。'
+              : '设为“不保留”将清除本机全部 ${removed.length} 天历史汇总与按应用统计（${removed.first} 至 ${removed.last}），清除后重启不会恢复。实时流量仍可使用。')
+        : (removed.isEmpty
+              ? '缩短到 $value 天后，本机没有早于该范围的历史需要清除。'
+              : '缩短到 $value 天将清除 ${removed.length} 天历史（${removed.first} 至 ${removed.last}），更早的日汇总与按应用统计会被删除且无法恢复。');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('调整统计保留时间'),
+        content: Text(detail),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('确认调整'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      widget.onRetentionChanged(value);
+    }
+  }
+
+  Future<void> _openGeoDialog(WindowsNetworkEngine engine) async {
+    final updated = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _GeoUpdateDialog(engine: engine),
+    );
+    if (updated == true && mounted) {
+      await ref.read(sessionProvider.notifier).refreshDiagnostics();
+    }
+  }
+}
+
+class _GeoUpdateDialog extends StatefulWidget {
+  const _GeoUpdateDialog({required this.engine});
+  final WindowsNetworkEngine engine;
+
+  @override
+  State<_GeoUpdateDialog> createState() => _GeoUpdateDialogState();
+}
+
+class _GeoUpdateDialogState extends State<_GeoUpdateDialog> {
+  final _source = TextEditingController();
+  late final GeoDataUpdater _updater;
+  String? _message;
+  bool _failed = false;
+  bool _busy = false;
+  String? _changedVersion;
+
+  @override
+  void initState() {
+    super.initState();
+    _updater = GeoDataUpdater(widget.engine.paths);
+  }
+
+  @override
+  void dispose() {
+    _source.dispose();
+    super.dispose();
+  }
+
+  String get _currentVersion {
+    final active = _updater.activeMeta();
+    if (active != null) return active.version;
+    return widget.engine.locator.loadManifest()?.snapshotDate ?? '内置固定版本';
+  }
+
+  Future<void> _run(Future<GeoUpdateResult> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    final result = await action();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _failed = !result.ok;
+      _message = result.message;
+      if (result.ok) _changedVersion = result.version;
+    });
+  }
+
+  Future<void> _update() async {
+    final raw = _source.text.trim();
+    if (raw.isEmpty) {
+      setState(() {
+        _failed = true;
+        _message = '请输入包含 geosite.dat 和 country.mmdb 的本地目录或下载地址。';
+      });
+      return;
+    }
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      final uri = Uri.tryParse(raw);
+      if (uri == null) {
+        setState(() {
+          _failed = true;
+          _message = '更新地址格式无效。';
+        });
+        return;
+      }
+      await _run(() => _updater.updateFromUrl(uri));
+      return;
+    }
+    final dir = Directory(raw.replaceAll(RegExp(r'^"|"$'), ''));
+    final exists = await dir.exists();
+    if (!mounted) return;
+    if (!exists) {
+      setState(() {
+        _failed = true;
+        _message = '找不到目录：${dir.path}';
+      });
+      return;
+    }
+    await _run(() => _updater.updateFromDirectory(dir));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPrevious =
+        widget.engine.paths.geoPreviousDir.existsSync() ||
+        widget.engine.paths.geoCurrentDir.existsSync();
+    return AlertDialog(
+      title: const Text('更新区域数据'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('已安装版本：$_currentVersion'),
+              const SizedBox(height: 8),
+              const Detail(
+                '更新包需包含 geosite.dat 与 country.mmdb。Mihomo 校验通过后保存，下一次启动内核时加载。',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('geo-source-field'),
+                controller: _source,
+                decoration: const InputDecoration(
+                  labelText: '本地目录或更新地址',
+                  hintText: r'例如 D:\geodata 或 https://example.com/geodata',
+                ),
+              ),
+              if (_message != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _message!,
+                  style: TextStyle(
+                    color: _failed
+                        ? Colors.red.shade600
+                        : Theme.of(context).colorScheme.primary,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy || !hasPrevious
+              ? null
+              : () => _run(() => _updater.rollback()),
+          child: const Text('回退上一版'),
+        ),
+        TextButton(
+          onPressed: _busy
+              ? null
+              : () => Navigator.of(context).pop(_changedVersion != null),
+          child: const Text('关闭'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _update,
+          child: Text(_busy ? '正在更新…' : '立即更新'),
         ),
       ],
     );

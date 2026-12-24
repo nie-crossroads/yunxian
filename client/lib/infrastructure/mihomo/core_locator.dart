@@ -18,6 +18,12 @@ class AppPaths {
   Directory get logsDir => Directory(_join(root.path, 'logs'));
   File get serversFile => File(_join(root.path, 'servers.json'));
   File get journalFile => File(_join(root.path, 'system-recovery.json'));
+  File get rulesFile => File(_join(root.path, 'rules.json'));
+  File get usageFile => File(_join(root.path, 'usage.json'));
+  File get instanceLockFile => File(_join(root.path, 'instance.lock'));
+  Directory get geoDir => Directory(_join(root.path, 'geo'));
+  Directory get geoCurrentDir => Directory(_join(geoDir.path, 'current'));
+  Directory get geoPreviousDir => Directory(_join(geoDir.path, 'previous'));
 
   static String _join(String a, String b) => '$a${Platform.pathSeparator}$b';
 
@@ -179,6 +185,7 @@ class CoreVerification {
     required this.versionOk,
     required this.geo,
     this.versionProbe,
+    this.activeGeoVersion,
   });
 
   final CoreManifest? manifest;
@@ -188,7 +195,9 @@ class CoreVerification {
   final CoreVersionProbe? versionProbe;
   final bool versionOk;
   final List<GeoVerification> geo;
+  final String? activeGeoVersion;
 
+  String? get dataVersion => activeGeoVersion ?? manifest?.snapshotDate;
   bool get geoOk => geo.isNotEmpty && geo.every((item) => item.ok);
   bool get ok => manifest != null && binaryOk && versionOk && geoOk;
 
@@ -205,7 +214,7 @@ class CoreVerification {
     for (final item in geo) {
       if (!item.ok) return item.detail ?? '${item.name} 校验失败';
     }
-    return '${manifest!.version} · 区域数据 ${manifest!.snapshotDate}';
+    return '${manifest!.version} · 区域数据 $dataVersion';
   }
 }
 
@@ -290,7 +299,7 @@ class CoreLocator {
     }
   }
 
-  Future<CoreVerification> verify() async {
+  Future<CoreVerification> verify({bool useActiveGeo = true}) async {
     final manifest = loadManifest();
     if (manifest == null) {
       return const CoreVerification(
@@ -323,8 +332,9 @@ class CoreLocator {
     final versionProbe = binaryOk ? await _probeVersion(exe) : null;
     final versionOk = versionProbe?.matches(manifest.version) ?? false;
     final geo = <GeoVerification>[];
+    final active = useActiveGeo ? readActiveGeoMeta() : null;
     for (final info in manifest.geoFiles) {
-      final source = _sourceFor(info.name);
+      final source = _sourceFor(info.name, active);
       if (source == null) {
         geo.add(
           GeoVerification(
@@ -335,9 +345,13 @@ class CoreLocator {
         );
         continue;
       }
+      final expected = active?.files[info.name];
+      final expectedSha = expected?.sha256 ?? info.sha256;
+      final expectedSize = expected?.size ?? info.size;
       try {
         final hash = sha256OfFile(source);
-        if (hash != info.sha256) {
+        final size = source.lengthSync();
+        if (hash != expectedSha || size != expectedSize) {
           geo.add(
             GeoVerification(
               name: info.name,
@@ -366,10 +380,17 @@ class CoreLocator {
       versionProbe: versionProbe,
       versionOk: versionOk,
       geo: geo,
+      activeGeoVersion: active?.version,
     );
   }
 
-  File? _sourceFor(String name) {
+  File? _sourceFor(String name, GeoMeta? active) {
+    if (active != null) {
+      final active = File(
+        '${paths.geoCurrentDir.path}${Platform.pathSeparator}$name',
+      );
+      if (active.existsSync()) return active;
+    }
     final candidates = [
       File(
         '${paths.coreDir.path}${Platform.pathSeparator}geodata${Platform.pathSeparator}$name',
@@ -382,23 +403,52 @@ class CoreLocator {
     return null;
   }
 
-  /// Copies pinned region data into the Mihomo home directory when missing or
-  /// corrupt. Returns the verification of the source files.
+  /// Metadata for region data installed through an update. Returns null when
+  /// none is installed or the metadata is unreadable/corrupt; the pinned
+  /// bundled snapshot is then used unchanged.
+  GeoMeta? readActiveGeoMeta() {
+    final meta = File(
+      '${paths.geoCurrentDir.path}${Platform.pathSeparator}meta.json',
+    );
+    if (!meta.existsSync()) return null;
+    try {
+      final parsed = GeoMeta.fromJson(
+        Map<String, Object?>.from(jsonDecode(meta.readAsStringSync()) as Map),
+      );
+      for (final name in const ['geosite.dat', 'country.mmdb']) {
+        final file = File(
+          '${paths.geoCurrentDir.path}${Platform.pathSeparator}$name',
+        );
+        if (!parsed.files.containsKey(name) || !file.existsSync()) return null;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Copies the active (or pinned) region data into the Mihomo home directory
+  /// when missing or corrupt. Returns the verification of the source files.
   Future<CoreVerification> prepareHome() async {
     final verification = await verify();
     final manifest = verification.manifest;
-    if (manifest == null) return verification;
+    if (manifest == null || !verification.geoOk) return verification;
     await paths.homeDir.create(recursive: true);
+    final active = readActiveGeoMeta();
+    if (active?.version != verification.activeGeoVersion) {
+      throw const FileSystemException('区域数据在准备期间发生变化');
+    }
     for (final info in manifest.geoFiles) {
-      final source = _sourceFor(info.name);
+      final source = _sourceFor(info.name, active);
       if (source == null) continue;
+      final expectedSha = active?.files[info.name]?.sha256 ?? info.sha256;
       final target = File(
         '${paths.homeDir.path}${Platform.pathSeparator}${info.name}',
       );
       var needsCopy = true;
       if (target.existsSync()) {
         try {
-          needsCopy = sha256OfFile(target) != info.sha256;
+          needsCopy = sha256OfFile(target) != expectedSha;
         } catch (_) {
           needsCopy = true;
         }
@@ -406,15 +456,62 @@ class CoreLocator {
       if (needsCopy) {
         final temp = File('${target.path}.tmp');
         await source.copy(temp.path);
-        if (sha256OfFile(temp) != info.sha256) {
+        if (sha256OfFile(temp) != expectedSha) {
           await temp.delete();
           throw const FileSystemException('区域数据复制后校验失败');
         }
-        if (target.existsSync()) await target.delete();
         await temp.rename(target.path);
       }
     }
     return verification;
+  }
+}
+
+class GeoMeta {
+  const GeoMeta({
+    required this.version,
+    required this.updatedAt,
+    required this.files,
+    this.previousVersion,
+    this.source,
+  });
+
+  final String version;
+  final DateTime updatedAt;
+  final Map<String, GeoFileInfo> files;
+  final String? previousVersion;
+  final String? source;
+
+  Map<String, Object?> toJson() => {
+    'schema': 1,
+    'version': version,
+    'updatedAt': updatedAt.toUtc().toIso8601String(),
+    if (previousVersion != null) 'previousVersion': previousVersion,
+    if (source != null) 'source': source,
+    'files': {
+      for (final entry in files.entries)
+        entry.key: {'sha256': entry.value.sha256, 'size': entry.value.size},
+    },
+  };
+
+  factory GeoMeta.fromJson(Map<String, Object?> json) {
+    final files = Map<String, Object?>.from(json['files'] as Map);
+    return GeoMeta(
+      version: json['version'] as String,
+      updatedAt:
+          DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      previousVersion: json['previousVersion'] as String?,
+      source: json['source'] as String?,
+      files: {
+        for (final entry in files.entries)
+          entry.key: GeoFileInfo(
+            name: entry.key,
+            sha256: (entry.value as Map)['sha256'] as String,
+            size: ((entry.value as Map)['size'] as num).toInt(),
+          ),
+      },
+    );
   }
 }
 

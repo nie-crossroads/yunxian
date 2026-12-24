@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/engine.dart';
 import '../domain/session.dart';
 import 'engine.dart';
+import 'rules_controller.dart';
+import 'usage_controller.dart';
 
 export '../domain/engine.dart'
     show
@@ -73,6 +75,19 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
+  /// Re-reads static engine diagnostics, e.g. after updating region data.
+  Future<void> refreshDiagnostics() async {
+    final engine = _engine;
+    if (engine == null) return;
+    try {
+      final snapshot = await engine.inspect();
+      if (_disposed || _engine != engine) return;
+      state = state.copyWith(engine: snapshot);
+    } catch (error) {
+      debugPrint('云弦引擎自检失败：$error');
+    }
+  }
+
   bool get canToggle {
     final engine = _engine;
     return !_shuttingDown &&
@@ -99,6 +114,21 @@ class SessionController extends Notifier<SessionState> {
       );
     }
     unawaited(_bootstrap(engine));
+    ref.listen<RulesUiState>(rulesProvider, (previous, next) {
+      if (previous == null || previous.set.version == next.set.version) return;
+      if (!_disposed &&
+          !_shuttingDown &&
+          state.active &&
+          _retryTimer == null &&
+          state.mode == RouteMode.rule) {
+        unawaited(
+          _activate(
+            keepTraffic: true,
+            isRetry: state.phase == SessionPhase.reconnecting,
+          ),
+        );
+      }
+    });
     ref.onDispose(() {
       _disposed = true;
       _retryTimer?.cancel();
@@ -199,6 +229,7 @@ class SessionController extends Notifier<SessionState> {
       // The server settings page reports a failed edit.
     }
     await stop();
+    await ref.read(usageProvider.notifier).shutdown();
   }
 
   Future<void> _trackCleanup(Future<void> Function() cleanup) {
@@ -263,6 +294,7 @@ class SessionController extends Notifier<SessionState> {
   }
 
   void _settleStopped(RecoveryReport? report) {
+    _endUsage();
     final pending = report?.hasPending ?? false;
     if (pending) {
       _startAfterStop = false;
@@ -453,6 +485,7 @@ class SessionController extends Notifier<SessionState> {
       tun: state.tun,
       proxy: state.proxy,
       lan: state.effectiveLan,
+      rulesVersion: ref.read(rulesProvider).set.version,
     );
     if (isRetry) {
       state = state.copyWith(
@@ -521,6 +554,7 @@ class SessionController extends Notifier<SessionState> {
         _scheduleReconnect();
         return;
       }
+      _endUsage();
       state = state.copyWith(
         phase: SessionPhase.failed,
         error: failure.message,
@@ -537,11 +571,34 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
+  void _endUsage() {
+    if (_disposed) return;
+    try {
+      ref.read(usageProvider.notifier).clearConnections();
+    } catch (error) {
+      debugPrint('云弦流量统计收尾失败：$error');
+    }
+  }
+
   void _onEvent(EngineEvent event) {
     if (_disposed) return;
-    if (event.sessionId != _sessionId || event.revision != _revision) return;
+    if (event.sessionId != _sessionId) return;
+    if (event.revision != _revision) {
+      if (event is EngineTrafficEvent &&
+          event.streamId.isNotEmpty &&
+          (state.phase == SessionPhase.connecting ||
+              state.phase == SessionPhase.stopping)) {
+        if (ref.read(usageProvider).ledger.activeStreamId == event.streamId) {
+          ref.read(usageProvider.notifier).recordTraffic(event);
+        }
+      }
+      return;
+    }
     switch (event) {
       case EngineReadyEvent():
+        if (event.streamId.isNotEmpty) {
+          ref.read(usageProvider.notifier).beginStream(event.streamId);
+        }
         state = state.copyWith(
           latencyMs: event.latencyMs,
           serverLabel: event.serverLabel,
@@ -557,6 +614,7 @@ class SessionController extends Notifier<SessionState> {
       case EngineTrafficEvent():
         if (state.phase == SessionPhase.running) {
           state = state.copyWith(traffic: event.traffic);
+          ref.read(usageProvider.notifier).recordTraffic(event);
         }
       case EngineLostEvent():
         if (state.phase != SessionPhase.running) return;
@@ -567,6 +625,7 @@ class SessionController extends Notifier<SessionState> {
   Future<void> _handleLost(EngineFailure failure) async {
     if (failure.code == FailureCode.cancelled) return;
     if (state.autoReconnect && failure.retryable && !failure.recoveryPending) {
+      _endUsage();
       state = state.copyWith(
         phase: SessionPhase.reconnecting,
         error: '连接中断：${failure.message}',
@@ -582,6 +641,7 @@ class SessionController extends Notifier<SessionState> {
       _scheduleReconnect();
       return;
     }
+    _endUsage();
     state = state.copyWith(
       phase: SessionPhase.failed,
       error: failure.message,

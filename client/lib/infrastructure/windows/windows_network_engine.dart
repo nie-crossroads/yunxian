@@ -6,8 +6,10 @@ import 'dart:math';
 import '../../application/engine.dart';
 import '../../domain/engine.dart';
 import '../../domain/routing.dart';
+import '../../domain/rules.dart';
 import '../../domain/server.dart';
 import '../../domain/session.dart';
+import '../../domain/usage.dart';
 import '../mihomo/control_client.dart';
 import '../mihomo/core_locator.dart';
 import '../mihomo/mihomo_config.dart';
@@ -17,6 +19,7 @@ import '../platform/system_proxy.dart';
 import '../platform/windows_process.dart';
 import '../platform/windows_registry.dart';
 import '../security/device_key_store.dart';
+import '../storage/rule_repository.dart';
 import '../storage/server_repository.dart';
 
 typedef ControlClientFactory = ControlClient Function(int port, String secret);
@@ -38,6 +41,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     RecoveryJournal? journal,
     FileDeviceKeyStore? keyStore,
     JsonServerRepository? servers,
+    JsonRuleRepository? rules,
     CoreProcessLauncher? launcher,
     ProcessInspector? processes,
     ControlClientFactory? clientFactory,
@@ -54,6 +58,7 @@ class WindowsNetworkEngine extends NetworkEngine {
        journal = journal ?? RecoveryJournal(paths.journalFile),
        keyStore = keyStore ?? FileDeviceKeyStore(directory: paths.keysDir),
        servers = servers ?? JsonServerRepository(paths.serversFile),
+       rules = rules ?? JsonRuleRepository(paths.rulesFile),
        launcher = launcher ?? IoCoreProcessLauncher(),
        processes = processes ?? const WindowsProcessInspector(),
        _clientFactory =
@@ -67,6 +72,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   final RecoveryJournal journal;
   final FileDeviceKeyStore keyStore;
   final JsonServerRepository servers;
+  final JsonRuleRepository rules;
   final CoreProcessLauncher launcher;
   final ProcessInspector processes;
   final ControlClientFactory _clientFactory;
@@ -92,7 +98,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   SessionPlan? _runningPlan;
   EngineReadyEvent? _ready;
   Timer? _ticker;
-  bool _sampling = false;
+  Future<void>? _sampling;
   final Map<CoreProcessHandle, int> _exitCodes = {};
   final List<String> _logRing = [];
   Set<String> _secretsToRedact = const {};
@@ -100,6 +106,10 @@ class WindowsNetworkEngine extends NetworkEngine {
   int _lastRxTotal = 0;
   int _lastTxTotal = 0;
   DateTime? _lastSampleAt;
+  String _streamId = '';
+  int _sampleSequence = 0;
+  final Map<String, int> _connRx = {};
+  final Map<String, int> _connTx = {};
 
   /// Tail of redacted kernel output, useful for classifying startup failures.
   List<String> get diagnosticsLog => List.unmodifiable(_logRing);
@@ -181,7 +191,7 @@ class WindowsNetworkEngine extends NetworkEngine {
       coreVersion: verification.manifest?.version,
       coreVerified: verification.binaryOk && verification.versionOk,
       geoVerified: verification.geoOk,
-      dataVersion: verification.manifest?.snapshotDate,
+      dataVersion: verification.dataVersion,
       detail: verification.detail,
     );
   }
@@ -246,7 +256,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     _exitProbeControl?.close();
     return _serialized(() async {
       try {
-        return await _safeCleanup();
+        return await _safeCleanup(sampleTraffic: true);
       } finally {
         _unlockSession();
       }
@@ -322,6 +332,8 @@ class WindowsNetworkEngine extends NetworkEngine {
         running.mode == plan.mode &&
         running.lan == plan.lan &&
         running.serverId == plan.serverId &&
+        (plan.mode != RouteMode.rule ||
+            running.rulesVersion == plan.rulesVersion) &&
         (!plan.tun || current.effectiveTun) &&
         (!plan.proxy || current.effectiveProxy)) {
       await _removeIntakes(
@@ -365,6 +377,19 @@ class WindowsNetworkEngine extends NetworkEngine {
     final verificationFailure = _verificationFailure(verification);
     if (verificationFailure != null) throw verificationFailure;
     final manifest = verification.manifest!;
+
+    PolicyRuleSet ruleSet;
+    try {
+      ruleSet = await rules.load();
+    } catch (error) {
+      throw EngineFailure(
+        '分流规则文件无法读取或已损坏，已停止接入并保留原文件。',
+        code: FailureCode.configInvalid,
+        step: FailureStep.prepare,
+        cause: error,
+      );
+    }
+    _check(intent);
 
     ServerProfile? profile;
     String? privateKeyBase64;
@@ -433,7 +458,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     // Applying a new plan restarts the kernel; restore the previous session
     // before checking conflicts so our own proxy values do not look foreign.
     if (_activeRecord != null || _handle != null) {
-      final report = await _safeCleanup();
+      final report = await _safeCleanup(sampleTraffic: true);
       _check(intent);
       if (report?.hasPending == true) {
         throw EngineFailure(
@@ -521,6 +546,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         controllerPort: controllerPort,
         controllerSecret: controllerSecret,
         hosts: hosts,
+        rules: ruleSet,
       );
     } catch (error) {
       throw EngineFailure(
@@ -543,6 +569,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     _check(intent);
 
     final CoreProcessHandle handle;
+    final kernelStartedAt = DateTime.now().toUtc();
     try {
       handle = await launcher.start(
         executable: locator.binary.path,
@@ -791,7 +818,11 @@ class WindowsNetworkEngine extends NetworkEngine {
 
     _lastRxTotal = 0;
     _lastTxTotal = 0;
-    _lastSampleAt = null;
+    _lastSampleAt = kernelStartedAt;
+    _streamId = _randomToken(12);
+    _sampleSequence = 0;
+    _connRx.clear();
+    _connTx.clear();
     _publishReady(
       plan,
       control,
@@ -803,6 +834,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         effectiveProxy: plan.proxy,
         latencyMs: latency,
         serverLabel: profile?.label,
+        streamId: _streamId,
       ),
     );
   }
@@ -893,6 +925,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         effectiveProxy: proxyOn,
         latencyMs: current.latencyMs,
         serverLabel: current.serverLabel,
+        streamId: _streamId,
         intakeWarning: warning,
       ),
     );
@@ -1084,50 +1117,163 @@ class WindowsNetworkEngine extends NetworkEngine {
   }
 
   Future<void> _sampleTraffic(ControlClient control, SessionPlan plan) async {
-    if (_sampling || _control != control || _ready?.revision != plan.revision) {
+    if (_sampling != null ||
+        _control != control ||
+        _ready?.revision != plan.revision) {
       return;
     }
-    _sampling = true;
+    final sample = _readTraffic(control, plan);
+    _sampling = sample;
+    try {
+      await sample;
+    } finally {
+      _sampling = null;
+    }
+  }
+
+  Future<void> _readTraffic(ControlClient control, SessionPlan plan) async {
     try {
       final json = await control.connections().timeout(
         const Duration(seconds: 2),
       );
       if (_control != control || _ready?.revision != plan.revision) return;
-      final rx = (json['downloadTotal'] as num?)?.toInt() ?? 0;
-      final tx = (json['uploadTotal'] as num?)?.toInt() ?? 0;
-      final now = DateTime.now();
+      final rx = (json['downloadTotal'] as num?)?.toInt();
+      final tx = (json['uploadTotal'] as num?)?.toInt();
+      if (rx == null || tx == null || rx < 0 || tx < 0) return;
+      final now = DateTime.now().toUtc();
+      final previousAt = _lastSampleAt;
       var downRate = 0;
       var upRate = 0;
-      if (_lastSampleAt != null) {
-        final ms = now.difference(_lastSampleAt!).inMilliseconds;
-        if (ms > 0 && rx >= _lastRxTotal && tx >= _lastTxTotal) {
-          downRate = ((rx - _lastRxTotal) * 1000 / ms).round();
-          upRate = ((tx - _lastTxTotal) * 1000 / ms).round();
+      var rxDelta = 0;
+      var txDelta = 0;
+      if (previousAt != null) {
+        rxDelta = rx >= _lastRxTotal ? rx - _lastRxTotal : rx;
+        txDelta = tx >= _lastTxTotal ? tx - _lastTxTotal : tx;
+        final ms = now.difference(previousAt).inMilliseconds;
+        if (ms > 0) {
+          downRate = (rxDelta * 1000 / ms).round();
+          upRate = (txDelta * 1000 / ms).round();
         }
       }
+      final connections = _parseConnections(json['connections']);
       _lastRxTotal = rx;
       _lastTxTotal = tx;
       _lastSampleAt = now;
+      _sampleSequence++;
       final snapshot = TrafficSnapshot(
         downBytesPerSecond: downRate,
         upBytesPerSecond: upRate,
         rxTotal: rx,
         txTotal: tx,
       );
-      if (!_events.isClosed) {
+      if (!_events.isClosed && _streamId.isNotEmpty) {
         _events.add(
           EngineTrafficEvent(
             sessionId: plan.sessionId,
             revision: plan.revision,
             traffic: snapshot,
+            streamId: _streamId,
+            sequence: _sampleSequence,
+            startedAt: previousAt ?? now,
+            sampledAt: now,
+            rxDelta: rxDelta,
+            txDelta: txDelta,
+            connections: connections.connections,
+            appDeltas: connections.appDeltas,
           ),
         );
       }
     } catch (_) {
       // A failed sample is not fatal; the process exit watcher handles loss.
-    } finally {
-      _sampling = false;
     }
+  }
+
+  ({List<ActiveConnection> connections, List<AppTrafficDelta> appDeltas})
+  _parseConnections(Object? raw) {
+    final connections = <ActiveConnection>[];
+    final appRx = <String, int>{};
+    final appTx = <String, int>{};
+    final seen = <String>{};
+    if (raw is List) {
+      for (final entry in raw) {
+        if (entry is! Map) continue;
+        final item = Map<String, Object?>.from(entry);
+        final id = '${item['id'] ?? ''}';
+        if (id.isEmpty || !seen.add(id)) continue;
+        final metadata = item['metadata'] is Map
+            ? Map<String, Object?>.from(item['metadata'] as Map)
+            : const <String, Object?>{};
+        final processName = metadata['process'] as String? ?? '';
+        final process = processName.isNotEmpty
+            ? processName
+            : metadata['processPath'] as String? ?? '';
+        final app = _processName(process, fallback: '未识别应用');
+        final upload = (item['upload'] as num?)?.toInt() ?? 0;
+        final download = (item['download'] as num?)?.toInt() ?? 0;
+        final prevRx = _connRx[id] ?? 0;
+        final prevTx = _connTx[id] ?? 0;
+        final dRx = download >= prevRx ? download - prevRx : 0;
+        final dTx = upload >= prevTx ? upload - prevTx : 0;
+        _connRx[id] = download;
+        _connTx[id] = upload;
+        if (dRx > 0) appRx[app] = (appRx[app] ?? 0) + dRx;
+        if (dTx > 0) appTx[app] = (appTx[app] ?? 0) + dTx;
+        final chains = item['chains'];
+        final outbound = chains is List && chains.isNotEmpty
+            ? '${chains.first}'
+            : '未知出口';
+        final host = '${metadata['host'] ?? ''}';
+        final destination =
+            '${metadata['destinationIP'] ?? ''}:${metadata['destinationPort'] ?? ''}';
+        connections.add(
+          ActiveConnection(
+            id: id,
+            app: process.isEmpty ? '未识别来源' : app,
+            host: host.isEmpty ? '' : host,
+            destination: destination == ':' ? '' : destination,
+            network: '${metadata['network'] ?? ''}',
+            rule: '${item['rule'] ?? ''}',
+            rulePayload: item['rulePayload'] as String?,
+            outbound: outbound,
+            uploadBytes: upload,
+            downloadBytes: download,
+          ),
+        );
+      }
+    }
+    _connRx.removeWhere((key, _) => !seen.contains(key));
+    _connTx.removeWhere((key, _) => !seen.contains(key));
+    final apps = <String>{...appRx.keys, ...appTx.keys};
+    final sorted = apps.toList()
+      ..sort(
+        (a, b) => ((appRx[b] ?? 0) + (appTx[b] ?? 0)).compareTo(
+          (appRx[a] ?? 0) + (appTx[a] ?? 0),
+        ),
+      );
+    connections.sort(
+      (a, b) => (b.uploadBytes + b.downloadBytes).compareTo(
+        a.uploadBytes + a.downloadBytes,
+      ),
+    );
+    return (
+      connections: connections.take(80).toList(growable: false),
+      appDeltas: [
+        for (final app in sorted)
+          AppTrafficDelta(
+            app: app,
+            rxBytes: appRx[app] ?? 0,
+            txBytes: appTx[app] ?? 0,
+          ),
+      ],
+    );
+  }
+
+  static String _processName(String raw, {required String fallback}) {
+    var value = raw.trim();
+    if (value.isEmpty) return fallback;
+    final parts = value.split(RegExp(r'[\\/]'));
+    value = parts.last.trim().toLowerCase();
+    return value.isEmpty ? fallback : value;
   }
 
   // ---------------------------------------------------------------------------
@@ -1201,12 +1347,21 @@ class WindowsNetworkEngine extends NetworkEngine {
     }
   }
 
-  Future<RecoveryReport?> _safeCleanup() async {
-    _ready = null;
-    _runningPlan = null;
+  Future<RecoveryReport?> _safeCleanup({bool sampleTraffic = false}) async {
     _ticker?.cancel();
     _ticker = null;
     final control = _control;
+    final plan = _runningPlan;
+    if (sampleTraffic && control != null && plan != null) {
+      await _sampling;
+      await _sampleTraffic(control, plan);
+    }
+    _ready = null;
+    _runningPlan = null;
+    _streamId = '';
+    _sampleSequence = 0;
+    _connRx.clear();
+    _connTx.clear();
     _control = null;
     final handle = _handle;
     _handle = null;
