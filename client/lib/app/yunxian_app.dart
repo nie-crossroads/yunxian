@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
@@ -18,6 +19,12 @@ import '../features/settings/settings_page.dart';
 import '../features/usage/usage_page.dart';
 import 'appearance.dart';
 import 'desktop.dart';
+
+/// Terminates the process after the tray exit has restored all owned system
+/// settings. Replaced in widget tests so they can observe the exit request.
+final processExitProvider = Provider<void Function(int exitCode)>(
+  (ref) => exit,
+);
 
 class YunxianApp extends StatefulWidget {
   const YunxianApp({
@@ -135,7 +142,8 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
   Future<void> _startDesktop() async {
     final bridge = DesktopBridge(
       onToggle: () => ref.read(sessionProvider.notifier).toggle(),
-      onExit: () => ref.read(sessionProvider.notifier).stop(),
+      onExit: () => ref.read(sessionProvider.notifier).shutdown(),
+      exitProcess: ref.read(processExitProvider),
     );
     _desktop = bridge;
     try {

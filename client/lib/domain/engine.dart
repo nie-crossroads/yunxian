@@ -248,6 +248,9 @@ class EngineSnapshot {
     this.dataVersion,
     this.detail,
     this.pendingRecovery,
+    this.serverLabel,
+    this.serverHost,
+    this.serverCountry,
   });
 
   final String engineName;
@@ -257,6 +260,9 @@ class EngineSnapshot {
   final String? dataVersion;
   final String? detail;
   final RecoveryReport? pendingRecovery;
+  final String? serverLabel;
+  final String? serverHost;
+  final String? serverCountry;
 
   bool get ready => coreVerified && geoVerified;
 }

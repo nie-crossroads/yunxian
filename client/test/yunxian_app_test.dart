@@ -137,11 +137,18 @@ void main() {
       tester.getCenter(find.text('系统代理')).dx,
       lessThan(tester.getCenter(find.text('虚拟网卡')).dx),
     );
-    await tap(tester, find.widgetWithText(LabeledSwitch, '系统代理'));
+    final proxy = find.widgetWithText(LabeledSwitch, '系统代理');
+    final tun = find.widgetWithText(LabeledSwitch, '虚拟网卡');
+    expect(tester.widget<LabeledSwitch>(proxy).value, isTrue);
+    expect(tester.widget<LabeledSwitch>(tun).value, isFalse);
+    expect(find.text('默认'), findsOneWidget);
+    expect(find.text('IP 203.0.113.10 · 日本'), findsOneWidget);
     expect(find.text('请选择接入方式'), findsNothing);
     await tap(tester, find.widgetWithText(LabeledSwitch, '虚拟网卡'));
     expect(find.text('请选择接入方式'), findsNothing);
     await tap(tester, find.widgetWithText(LabeledSwitch, '系统代理'));
+    expect(find.text('请选择接入方式'), findsNothing);
+    await tap(tester, find.widgetWithText(LabeledSwitch, '虚拟网卡'));
     expect(find.text('请选择接入方式'), findsOneWidget);
     expect(tester.widget<IconButton>(power).onPressed, isNull);
     await tap(tester, find.widgetWithText(LabeledSwitch, '虚拟网卡'));
@@ -249,4 +256,16 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('默认窗口高度下概览页不需要纵向滚动', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(820, 560));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await start(tester, demo: true);
+    final overviewScrollable = find.ancestor(
+      of: find.text('分流模式'),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(overviewScrollable).position;
+    expect(position.maxScrollExtent, 0);
+  });
 }

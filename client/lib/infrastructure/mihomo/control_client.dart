@@ -39,6 +39,7 @@ class ControlClient {
     String path, {
     Map<String, String>? query,
     Object? body,
+    Duration? responseTimeout,
   }) async {
     final request = await _client
         .openUrl(method, _uri(path, query))
@@ -49,7 +50,14 @@ class ControlClient {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));
     }
-    final response = await request.close().timeout(timeout);
+    final response = await request.close().timeout(
+      responseTimeout ?? timeout,
+      onTimeout: () {
+        final error = TimeoutException('Mihomo control response timed out');
+        request.abort(error);
+        throw error;
+      },
+    );
     final text = await utf8.decoder.bind(response).join().timeout(timeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ControlApiException(response.statusCode, text.trim());
@@ -98,7 +106,8 @@ class ControlClient {
         'url': url.toString(),
         'timeout': timeout.inMilliseconds.toString(),
       },
-    ).timeout(timeout + const Duration(seconds: 2));
+      responseTimeout: timeout + const Duration(seconds: 2),
+    );
     final delay = json['delay'];
     if (delay is num && delay >= 0) return delay.toInt();
     throw ControlApiException(0, 'missing delay in response');

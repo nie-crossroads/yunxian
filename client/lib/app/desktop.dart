@@ -8,10 +8,15 @@ import 'package:window_manager/window_manager.dart';
 import '../domain/session.dart';
 
 class DesktopBridge with TrayListener, WindowListener {
-  DesktopBridge({required this.onToggle, required this.onExit});
+  DesktopBridge({
+    required this.onToggle,
+    required this.onExit,
+    this.exitProcess = exit,
+  });
 
   final VoidCallback onToggle;
   final Future<void> Function() onExit;
+  final void Function(int exitCode) exitProcess;
   final _toggleItem = MenuItem(key: 'toggle', label: '连接', disabled: true);
   late final _menu = Menu(
     items: [
@@ -24,6 +29,7 @@ class DesktopBridge with TrayListener, WindowListener {
   Future<void> _updates = Future.value();
   bool _ready = false;
   bool _closed = false;
+  bool _exiting = false;
 
   Future<void> initialize() async {
     await trayManager.setIcon('assets/sail.ico');
@@ -76,12 +82,14 @@ class DesktopBridge with TrayListener, WindowListener {
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) {
+    if (_exiting) return;
     switch (menuItem.key) {
       case 'show':
         unawaited(_show());
       case 'toggle':
         onToggle();
       case 'exit':
+        _exiting = true;
         // The plugin is still dispatching this event to its listeners.
         unawaited(Future<void>.microtask(_exit));
     }
@@ -98,7 +106,10 @@ class DesktopBridge with TrayListener, WindowListener {
       }
       await dispose();
     } finally {
-      await windowManager.destroy();
+      // `windowManager.destroy()` only posts WM_QUIT; on this Flutter engine
+      // the native teardown then waits roughly ten seconds before the window
+      // disappears. Terminate after waiting for session and tray cleanup.
+      exitProcess(0);
     }
   }
 

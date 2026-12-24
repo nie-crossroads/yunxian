@@ -101,7 +101,7 @@ void main() {
   test('重复选择当前入口或分流模式不会重新启动会话', () async {
     controller.toggle();
     final connecting = container.read(sessionProvider);
-    controller.select(tun: true, proxy: false, lan: true, mode: RouteMode.rule);
+    controller.select(tun: false, proxy: true, lan: true, mode: RouteMode.rule);
     expect(container.read(sessionProvider), same(connecting));
     expect(engine.plans, hasLength(1));
 

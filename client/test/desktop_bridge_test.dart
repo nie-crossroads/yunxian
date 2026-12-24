@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +8,16 @@ import 'package:yunxian/app/yunxian_app.dart';
 import 'package:yunxian/application/session_controller.dart';
 import 'package:yunxian/infrastructure/demo/demo_engine.dart';
 
+class _DelayedStopEngine extends DemoEngine {
+  Completer<void>? finishStop;
+
+  @override
+  Future<RecoveryReport?> stop(int sessionId) async {
+    await finishStop?.future;
+    return super.stop(sessionId);
+  }
+}
+
 void main() {
   testWidgets('托盘和窗口共用会话并清理退出', (tester) async {
     const tray = MethodChannel('tray_manager');
@@ -13,6 +25,8 @@ void main() {
     const codec = StandardMethodCodec();
     final messenger = tester.binding.defaultBinaryMessenger;
     final operations = <String>[];
+    final exitCodes = <int>[];
+    final engine = _DelayedStopEngine();
     var menuItems = <Map<Object?, Object?>>[];
     final tooltips = <String>[];
 
@@ -55,7 +69,10 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [networkEngineProvider.overrideWithValue(DemoEngine())],
+        overrides: [
+          networkEngineProvider.overrideWithValue(engine),
+          processExitProvider.overrideWithValue(exitCodes.add),
+        ],
         child: const YunxianApp(demo: true, desktop: true),
       ),
     );
@@ -120,16 +137,24 @@ void main() {
     await dispatch(tray, const MethodCall('onTrayIconMouseDown'));
     expect(operations, containsAllInOrder(['window:show', 'window:focus']));
 
-    await dispatch(tray, MethodCall('onTrayMenuItemClick', {'id': exitId}));
+    final finishStop = engine.finishStop = Completer<void>();
+    await tester.tap(find.byTooltip('断开连接'));
+    await tester.pump();
+    expect(tooltips.last, '云弦 · 正在断开');
+    final exitClick = MethodCall('onTrayMenuItemClick', {'id': exitId});
+    await dispatch(tray, exitClick);
+    await dispatch(tray, exitClick);
+    expect(operations, isNot(contains('tray:destroy')));
+    expect(exitCodes, isEmpty);
+    finishStop.complete();
+    await tester.pumpAndSettle();
     expect(find.text('未连接'), findsOneWidget);
-    expect(
-      operations,
-      containsAllInOrder([
-        'window:setPreventClose',
-        'tray:destroy',
-        'window:destroy',
-      ]),
-    );
+    expect(operations.last, 'tray:destroy');
+    // `window:destroy` only posts WM_QUIT and leaves the window alive for
+    // about ten seconds while the engine tears down. The app must request
+    // process termination itself after restoring every owned setting.
+    expect(operations, isNot(contains('window:destroy')));
+    expect(exitCodes, [0]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/session_controller.dart';
+import '../../infrastructure/windows/windows_network_engine.dart';
 import '../../widgets/controls.dart';
+import 'server_settings_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({
@@ -32,6 +34,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(sessionProvider);
+    final networkEngine = ref.watch(networkEngineProvider);
     final engine = state.engine;
     final recovery = state.recovery;
     return Column(
@@ -106,13 +109,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           label: '服务器',
           description: widget.demo
               ? null
-              : (state.serverLabel != null
-                    ? '个人服务器 · ${state.serverLabel}'
-                    : '等云端联调开放后，登记本人部署的 Oracle 服务器。'),
+              : (engine?.serverLabel ?? '登记本人部署的 WireGuard 服务器'),
           divider: false,
-          control: Detail(
-            widget.demo ? '东京 · 演示数据' : (state.serverLabel ?? '未配置'),
-          ),
+          control: !widget.demo && networkEngine is WindowsNetworkEngine
+              ? TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ServerSettingsPage(engine: networkEngine),
+                    ),
+                  ),
+                  child: const Text('服务器配置'),
+                )
+              : Detail(widget.demo ? '东京 · 演示数据' : '未配置'),
         ),
       ],
     );

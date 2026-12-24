@@ -88,6 +88,32 @@ void main() {
     expect(state.recovery?.recoveredSomething, isTrue);
   });
 
+  test('连接后正常断开不保留上次会话的恢复提示', () async {
+    engine.initialRecovery = _restoredReport();
+    final boot = ProviderContainer(
+      overrides: [networkEngineProvider.overrideWithValue(engine)],
+    );
+    addTearDown(boot.dispose);
+    boot.read(sessionProvider);
+    await _flush();
+    await _flush();
+    expect(boot.read(sessionProvider).recovery, isNotNull);
+
+    final controller = boot.read(sessionProvider.notifier);
+    controller.toggle();
+    engine.pending.last.complete();
+    await _flush();
+    await _flush();
+    expect(boot.read(sessionProvider).phase, SessionPhase.running);
+
+    engine.stopReport = _restoredReport();
+    await controller.stop();
+    await _flush();
+    final state = boot.read(sessionProvider);
+    expect(state.phase, SessionPhase.idle);
+    expect(state.recovery, isNull);
+  });
+
   test('断开时部分恢复失败保持失败态并可再次恢复', () async {
     controller.toggle();
     engine.pending.single.complete();

@@ -113,6 +113,17 @@ class FileDeviceKeyStore {
     }
   }
 
+  Future<String> readPublicKey(String keyRef) async {
+    final raw = await resolve(keyRef);
+    try {
+      final pair = await _x25519.newKeyPairFromSeed(raw);
+      final publicKey = await pair.extractPublicKey();
+      return base64.encode(publicKey.bytes);
+    } finally {
+      raw.fillRange(0, raw.length, 0);
+    }
+  }
+
   Future<void> revoke(String keyRef) async {
     final file = _file(keyRef);
     try {

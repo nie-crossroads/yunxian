@@ -90,8 +90,8 @@ class SessionPlan {
 class SessionState {
   const SessionState({
     this.phase = SessionPhase.idle,
-    this.tun = true,
-    this.proxy = false,
+    this.tun = false,
+    this.proxy = true,
     this.lanPreference = true,
     this.mode = RouteMode.rule,
     this.startedAt,

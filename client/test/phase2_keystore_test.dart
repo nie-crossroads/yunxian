@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yunxian/domain/server.dart';
 import 'package:yunxian/infrastructure/security/device_key_store.dart';
 import 'package:yunxian/infrastructure/security/dpapi.dart';
+import 'package:yunxian/infrastructure/storage/server_repository.dart';
 
 void main() {
   group('DPAPI', () {
@@ -52,6 +54,7 @@ void main() {
       expect(key.keyRef, startsWith('device-device_01-'));
       final publicBytes = base64.decode(key.publicKey);
       expect(publicBytes, hasLength(32));
+      expect(await store.readPublicKey(key.keyRef), key.publicKey);
       final raw = await store.resolve(key.keyRef);
       expect(raw, hasLength(32));
       final file = File('${temp.path}/keys/${key.keyRef}.key');
@@ -88,6 +91,42 @@ void main() {
         () => store.resolve(key.keyRef),
         throwsA(isA<KeyStoreException>()),
       );
+    });
+
+    test('旧服务器资料可编辑，手动切换跨重启保留，设备身份不变', () async {
+      final key = await store.create('windows');
+      final file = File('${temp.path}/servers.json');
+      final repository = JsonServerRepository(file);
+      final legacy = ServerProfile(
+        id: 'existing',
+        label: 'AWS',
+        endpoint: '192.0.2.1:51820',
+        publicKey: key.publicKey,
+        deviceId: 'windows',
+        keyRef: key.keyRef,
+        addresses: const ['10.88.77.2/32'],
+      );
+      await repository.save(legacy);
+      final alternate = ServerProfile.fromJson({
+        ...legacy.toJson(),
+        'id': 'alternate',
+        'endpoint': '[2001:db8::1]:51820',
+      });
+      await repository.save(alternate);
+      expect((await repository.list()).first.id, 'existing');
+      await repository.select('alternate');
+      await repository.save(
+        ServerProfile.fromJson({
+          ...legacy.toJson(),
+          'label': 'AWS Sydney',
+          'country': '澳大利亚',
+        }),
+      );
+      final reloaded = await JsonServerRepository(file).list();
+      expect(reloaded.map((profile) => profile.id), ['alternate', 'existing']);
+      expect(reloaded.last.country, '澳大利亚');
+      expect(reloaded.last.keyRef, key.keyRef);
+      expect(await store.readPublicKey(reloaded.last.keyRef), key.publicKey);
     });
 
     test('篡改、错误格式与非法引用会被拒绝', () async {

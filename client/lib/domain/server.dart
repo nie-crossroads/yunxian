@@ -11,6 +11,7 @@ class ServerProfile {
     required this.addresses,
     this.allowedRoutes = const ['0.0.0.0/0', '::/0'],
     this.dns = const [],
+    this.country,
     this.healthCheckUrl,
     this.mtu = 1420,
     this.persistentKeepalive = 15,
@@ -25,6 +26,7 @@ class ServerProfile {
   final List<String> addresses;
   final List<String> allowedRoutes;
   final List<String> dns;
+  final String? country;
 
   /// URL that must answer through the server exit before the session is
   /// reported as connected. Kept in profile metadata so a controlled endpoint
@@ -66,6 +68,7 @@ class ServerProfile {
         fallback: const ['0.0.0.0/0', '::/0'],
       ),
       dns: strings('dns', fallback: const []),
+      country: json['country'] as String?,
       healthCheckUrl: json['healthCheckUrl'] as String?,
       mtu: (json['mtu'] as num?)?.toInt() ?? 1420,
       persistentKeepalive: (json['persistentKeepalive'] as num?)?.toInt() ?? 15,
@@ -82,6 +85,7 @@ class ServerProfile {
     'addresses': addresses,
     'allowedRoutes': allowedRoutes,
     'dns': dns,
+    if (country != null) 'country': country,
     if (healthCheckUrl != null) 'healthCheckUrl': healthCheckUrl,
     'mtu': mtu,
     'persistentKeepalive': persistentKeepalive,

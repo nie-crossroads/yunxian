@@ -74,6 +74,8 @@ class _OverviewState extends ConsumerState<Overview> {
       description = engine.detail ?? '本机引擎不可用';
     } else if (state.mode == RouteMode.direct) {
       description = '直连模式无需服务器，点击连接开始';
+    } else if (engine.serverHost != null) {
+      description = '点击连接开始';
     } else {
       description = '请先配置个人服务器';
     }
@@ -120,12 +122,13 @@ class _OverviewState extends ConsumerState<Overview> {
         totalUnit = 'MB';
       }
     }
+    final serverLabel = state.serverLabel ?? engine?.serverLabel;
     final endpoint = direct
         ? '直连模式 · 服务器未使用'
         : widget.demo
-        ? 'Oracle Cloud  /  WireGuard'
-        : state.serverLabel != null
-        ? '${state.serverLabel} · WireGuard'
+        ? 'IP 203.0.113.10 · 日本'
+        : serverLabel != null
+        ? 'IP ${engine?.serverHost ?? '地址未填写'} · ${engine?.serverCountry ?? '国家未填写'}'
         : '添加本人部署的服务器后可连接';
 
     return Column(
@@ -308,9 +311,7 @@ class _OverviewState extends ConsumerState<Overview> {
           child: Column(
             children: [
               ControlRow(
-                label: widget.demo
-                    ? '东京 · 个人服务器'
-                    : (state.serverLabel ?? '未配置服务器'),
+                label: widget.demo ? '东京 · 个人服务器' : (serverLabel ?? '未配置服务器'),
                 titleSize: 16,
                 subtitle: Row(
                   mainAxisSize: MainAxisSize.min,

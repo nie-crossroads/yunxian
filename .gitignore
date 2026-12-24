@@ -56,6 +56,9 @@ key.properties
 /client/assets/core/geodata/
 /tool/wg_test_peer/*.exe
 
+# Acceptance reports stay local and are not committed
+/tool/**/*.json
+
 # 自定义
 docs/
 preview/

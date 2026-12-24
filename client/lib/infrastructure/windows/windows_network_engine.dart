@@ -44,7 +44,10 @@ class WindowsNetworkEngine extends NetworkEngine {
     Future<int> Function()? portAllocator,
     this.hosts = const {},
     this.startupTimeout = const Duration(seconds: 15),
-    this.exitProbeTimeout = const Duration(seconds: 6),
+    // A fresh WireGuard handshake can take longer than one retry interval on a
+    // high-latency link. The probe is the last step before reporting success,
+    // so allow it more time; the session can still be cancelled while waiting.
+    this.exitProbeTimeout = const Duration(seconds: 15),
     this.tickInterval = const Duration(seconds: 1),
   }) : locator = locator ?? CoreLocator(paths),
        proxy = proxy ?? SystemProxyAdapter(WindowsRegistryStore()),
@@ -85,6 +88,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   RecoveryRecord? _activeRecord;
   CoreProcessHandle? _handle;
   ControlClient? _control;
+  ControlClient? _exitProbeControl;
   SessionPlan? _runningPlan;
   EngineReadyEvent? _ready;
   Timer? _ticker;
@@ -161,8 +165,19 @@ class WindowsNetworkEngine extends NetworkEngine {
   @override
   Future<EngineSnapshot?> inspect() async {
     final verification = await locator.verify();
+    ServerProfile? profile;
+    String? serverHost;
+    try {
+      profile = (await servers.list()).firstOrNull;
+      serverHost = profile?.parsedEndpoint.host;
+    } on Object {
+      // Activation handles invalid or unavailable server configuration.
+    }
     return EngineSnapshot(
       engineName: 'Mihomo',
+      serverLabel: profile?.label,
+      serverHost: serverHost,
+      serverCountry: profile?.country,
       coreVersion: verification.manifest?.version,
       coreVerified: verification.binaryOk && verification.versionOk,
       geoVerified: verification.geoOk,
@@ -174,6 +189,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   @override
   Future<void> activate(SessionPlan plan) {
     final intent = ++_intent;
+    _exitProbeControl?.close();
     return _serialized(() async {
       if (intent != _intent) {
         throw const EngineFailure(
@@ -227,6 +243,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   @override
   Future<RecoveryReport?> stop(int sessionId) {
     ++_intent;
+    _exitProbeControl?.close();
     return _serialized(() async {
       try {
         return await _safeCleanup();
@@ -656,13 +673,13 @@ class WindowsNetworkEngine extends NetworkEngine {
 
     int? latency;
     if (plan.needsServer) {
+      _check(intent);
+      _exitProbeControl = control;
       try {
         latency = await control.proxyDelay(
           proxyOutbound,
           url: healthUri!,
-          timeout: exitProbeTimeout > const Duration(seconds: 10)
-              ? const Duration(seconds: 10)
-              : exitProbeTimeout,
+          timeout: exitProbeTimeout,
         );
       } on ControlApiException catch (error) {
         _check(intent);
@@ -700,6 +717,8 @@ class WindowsNetworkEngine extends NetworkEngine {
           retryable: true,
           cause: error,
         );
+      } finally {
+        _exitProbeControl = null;
       }
       _check(intent);
       _throwIfExited(handle);

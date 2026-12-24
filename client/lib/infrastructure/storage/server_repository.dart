@@ -3,9 +3,8 @@ import 'dart:io';
 
 import '../../domain/server.dart';
 
-/// Non-secret server metadata store used before phase 3 adds the registration
-/// UI. Files are user-managed JSON with schema version 1; device keys live in
-/// the DPAPI-backed key store and are referenced only by `keyRef`.
+/// Server metadata in schema version 1. The first entry is the selected server.
+/// Device keys live in the DPAPI-backed store and are referenced by `keyRef`.
 class JsonServerRepository {
   JsonServerRepository(this.file);
 
@@ -29,26 +28,38 @@ class JsonServerRepository {
     ];
   }
 
-  Future<void> save(ServerProfile profile) async {
-    final profiles = await list();
-    final next = [
-      for (final existing in profiles)
-        if (existing.id != profile.id) existing,
-      profile,
-    ];
-    await _write(next);
-  }
+  Future<void> save(ServerProfile profile) => _mutate((profiles) {
+    final index = profiles.indexWhere((item) => item.id == profile.id);
+    if (index < 0) {
+      profiles.add(profile);
+    } else {
+      profiles[index] = profile;
+    }
+  });
 
-  Future<void> remove(String id) async {
-    final profiles = await list();
-    await _write([
-      for (final profile in profiles)
-        if (profile.id != id) profile,
-    ]);
+  Future<void> select(String id) => _mutate((profiles) {
+    final index = profiles.indexWhere((item) => item.id == id);
+    if (index < 0) throw const FormatException('找不到要选择的服务器');
+    profiles.insert(0, profiles.removeAt(index));
+  });
+
+  Future<void> remove(String id) =>
+      _mutate((profiles) => profiles.removeWhere((item) => item.id == id));
+
+  Future<void> _mutate(void Function(List<ServerProfile>) update) async {
+    await file.parent.create(recursive: true);
+    final lock = await File('${file.path}.lock').open(mode: FileMode.append);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      final profiles = [...await list()];
+      update(profiles);
+      await _write(profiles);
+    } finally {
+      await lock.close();
+    }
   }
 
   Future<void> _write(List<ServerProfile> profiles) async {
-    await file.parent.create(recursive: true);
     final temp = File('${file.path}.tmp');
     await temp.writeAsString(
       const JsonEncoder.withIndent('  ').convert({
@@ -57,7 +68,6 @@ class JsonServerRepository {
       }),
       flush: true,
     );
-    if (await file.exists()) await file.delete();
     await temp.rename(file.path);
   }
 }

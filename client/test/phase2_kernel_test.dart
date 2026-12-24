@@ -63,6 +63,37 @@ void main() {
     coreDir = _coreDir();
   });
 
+  test('出口探测可等待超过普通控制请求的超时', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final client = ControlClient(
+      port: server.port,
+      secret: 'test-token',
+      timeout: const Duration(milliseconds: 250),
+    );
+    addTearDown(() async {
+      client.close();
+      await server.close(force: true);
+    });
+    final requests = <Uri>[];
+    server.listen((request) async {
+      requests.add(request.uri);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      request.response.write('{"delay":500}');
+      await request.response.close();
+    });
+
+    expect(
+      await client.proxyDelay(
+        'YUNXIAN-EXIT',
+        url: Uri.parse('https://example.test/'),
+        timeout: const Duration(seconds: 1),
+      ),
+      500,
+    );
+    expect(requests.single.queryParameters['timeout'], '1000');
+    await expectLater(client.version(), throwsA(isA<TimeoutException>()));
+  });
+
   test('版本探测必须正常退出并返回完整的固定版本号', () {
     const version = 'v1.19.35';
     expect(

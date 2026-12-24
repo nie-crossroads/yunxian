@@ -33,11 +33,52 @@ class SessionController extends Notifier<SessionState> {
   Timer? _retryTimer;
   bool _disposed = false;
   bool _startAfterStop = false;
+  bool _shuttingDown = false;
+  Future<void>? _cleanup;
+  Future<void>? _serverChange;
+
+  bool get canConfigureServers =>
+      !_shuttingDown &&
+      _serverChange == null &&
+      !state.recoveryPending &&
+      (state.phase == SessionPhase.idle || state.phase == SessionPhase.failed);
+
+  Future<void> configureServers(Future<void> Function() change) {
+    final engine = _engine;
+    if (engine == null || !canConfigureServers) {
+      throw StateError('请先断开当前会话并处理待恢复的系统设置');
+    }
+    return _serverChange = _configureServers(engine, change);
+  }
+
+  Future<void> _configureServers(
+    NetworkEngine engine,
+    Future<void> Function() change,
+  ) async {
+    try {
+      await Future<void>.sync(change);
+      final snapshot = await engine.inspect();
+      _serverChange = null;
+      if (!_disposed && _engine == engine) {
+        state = state.copyWith(
+          engine: snapshot,
+          serverLabel: null,
+          phase: SessionPhase.idle,
+          error: null,
+          failure: null,
+        );
+      }
+    } finally {
+      _serverChange = null;
+    }
+  }
 
   bool get canToggle {
     final engine = _engine;
-    if (engine == null || !state.hasIntake) return false;
-    return true;
+    return !_shuttingDown &&
+        _serverChange == null &&
+        engine != null &&
+        state.hasIntake;
   }
 
   @override
@@ -139,13 +180,42 @@ class SessionController extends Notifier<SessionState> {
   }
 
   /// Stops the session asynchronously. Safe to call repeatedly.
-  Future<void> stop() async {
-    final engine = _engine;
+  Future<void> stop() {
     _cancelRetryTimer();
-    if (state.phase == SessionPhase.stopping) {
+    final cleanup = _cleanup;
+    if (cleanup != null) {
       _startAfterStop = false;
-      return;
+      return cleanup;
     }
+    return _trackCleanup(_stop);
+  }
+
+  Future<void> shutdown() async {
+    _shuttingDown = true;
+    _startAfterStop = false;
+    try {
+      await _serverChange;
+    } catch (_) {
+      // The server settings page reports a failed edit.
+    }
+    await stop();
+  }
+
+  Future<void> _trackCleanup(Future<void> Function() cleanup) {
+    final done = Completer<void>();
+    _cleanup = done.future;
+    unawaited(
+      Future<void>.sync(cleanup)
+          .whenComplete(() {
+            _cleanup = null;
+          })
+          .then(done.complete, onError: done.completeError),
+    );
+    return done.future;
+  }
+
+  Future<void> _stop() async {
+    final engine = _engine;
     _revision++;
     final revision = _revision;
     final previous = state;
@@ -177,7 +247,12 @@ class SessionController extends Notifier<SessionState> {
     } catch (error) {
       debugPrint('云弦断开清理异常：$error');
       report = RecoveryReport(
-        items: const [],
+        items: const [
+          RecoveryItemReport(
+            kind: RecoveryItemKind.recoveryJournal,
+            state: RecoveryItemState.failed,
+          ),
+        ],
         time: DateTime.now(),
         hadJournal: true,
         message: '清理过程中出现异常，请重试恢复。',
@@ -224,7 +299,10 @@ class SessionController extends Notifier<SessionState> {
       effectiveProxy: null,
       effectiveMode: null,
       reconnectAttempt: 0,
-      recovery: report ?? state.recovery,
+      // A successful disconnect is not a recovery of a previous session. Keep
+      // the settings page free of the misleading "已恢复上次会话的系统设置"
+      // notice unless something is actually still pending (handled above).
+      recovery: null,
     );
     if (_startAfterStop && state.hasIntake) {
       _startAfterStop = false;
@@ -243,6 +321,10 @@ class SessionController extends Notifier<SessionState> {
       return;
     }
     if (state.active) return;
+    await (_cleanup ?? _trackCleanup(() => _retryRecovery(engine)));
+  }
+
+  Future<void> _retryRecovery(NetworkEngine engine) async {
     _cancelRetryTimer();
     _revision++;
     final revision = _revision;
@@ -257,16 +339,21 @@ class SessionController extends Notifier<SessionState> {
     try {
       report = await engine.retryRecovery();
     } catch (error) {
+      final unresolved = (state.recovery?.items ?? const <RecoveryItemReport>[])
+          .where((item) => item.unresolved);
       report = RecoveryReport(
         items: [
-          for (final item
-              in state.recovery?.items ?? const <RecoveryItemReport>[])
-            if (item.unresolved)
-              RecoveryItemReport(
-                kind: item.kind,
-                state: RecoveryItemState.failed,
-                detail: '恢复时出现异常',
-              ),
+          for (final item in unresolved)
+            RecoveryItemReport(
+              kind: item.kind,
+              state: RecoveryItemState.failed,
+              detail: '恢复时出现异常',
+            ),
+          if (unresolved.isEmpty)
+            const RecoveryItemReport(
+              kind: RecoveryItemKind.recoveryJournal,
+              state: RecoveryItemState.failed,
+            ),
         ],
         time: DateTime.now(),
         hadJournal: true,
@@ -355,7 +442,7 @@ class SessionController extends Notifier<SessionState> {
     if (!isRetry) {
       _cancelRetryTimer();
     }
-    if (_disposed || engine != _engine) return;
+    if (_disposed || _shuttingDown || engine != _engine) return;
     if (!state.hasIntake) return;
     final revision = ++_revision;
     final startedAt = state.startedAt;

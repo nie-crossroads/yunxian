@@ -1,8 +1,8 @@
 # 云弦 · 个人网络客户端
 
-云弦是面向个人自建 Oracle Cloud 服务器的网络客户端项目。优先开发 Windows 桌面版，后续适配 Android。
+云弦是面向个人自建 WireGuard 服务器的网络客户端。优先开发 Windows 桌面版，后续适配 Android。
 
-**Windows 本机引擎与恢复机制已完成第 2 阶段受控验收。** Flutter 源码在 [client/](client/)，固定 Mihomo 内核与区域数据的清单在 [client/assets/core/](client/assets/core/manifest.json)，验收脚本与报告见 [tool/](tool/)。第 3 阶段的真实 Oracle 联调尚未开始。本地工作区的构建步骤和离线原型见 `docs/testing.md` 和 `preview/index.html`。
+**Windows 本机引擎与恢复机制已完成第 2 阶段受控验收。** 第 3 阶段使用本人 AWS 悉尼服务器验收，设置页可登记和切换自有 WireGuard 服务器。Flutter 工程在 [client/](client/)，验收脚本与报告在 [tool/](tool/)。本地工作区的构建步骤和验收交接见 `docs/testing.md`。
 
 [查看四页布局](preview/pages.png) · [概览大图](preview/yunxian.png) · [下拉菜单](preview/menus.png)
 
