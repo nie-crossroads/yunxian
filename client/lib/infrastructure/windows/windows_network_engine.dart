@@ -24,6 +24,40 @@ import '../storage/server_repository.dart';
 
 typedef ControlClientFactory = ControlClient Function(int port, String secret);
 
+/// Maps a failed background exit probe to a retryable session failure so the
+/// controller can reconnect or switch servers without killing the app.
+EngineFailure classifyExitProbeError(Object error) {
+  if (error is ControlApiException) {
+    final timedOut =
+        error.statusCode == 408 ||
+        error.statusCode == 504 ||
+        error.message.toLowerCase().contains('timeout');
+    return EngineFailure(
+      timedOut ? '当前服务器出口探测超时。' : '当前服务器出口已不可用。',
+      code: timedOut ? FailureCode.exitTimeout : FailureCode.exitUnreachable,
+      step: FailureStep.verifyExit,
+      retryable: true,
+      cause: error,
+    );
+  }
+  if (error is TimeoutException) {
+    return EngineFailure(
+      '当前服务器出口探测超时。',
+      code: FailureCode.exitTimeout,
+      step: FailureStep.verifyExit,
+      retryable: true,
+      cause: error,
+    );
+  }
+  return EngineFailure(
+    '当前服务器出口已不可用。',
+    code: FailureCode.exitUnreachable,
+    step: FailureStep.verifyExit,
+    retryable: true,
+    cause: error,
+  );
+}
+
 class _AttemptAborted implements Exception {
   const _AttemptAborted();
 }
@@ -97,6 +131,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   ControlClient? _exitProbeControl;
   SessionPlan? _runningPlan;
   EngineReadyEvent? _ready;
+  Uri? _runningHealthUri;
   Timer? _ticker;
   Future<void>? _sampling;
   final Map<CoreProcessHandle, int> _exitCodes = {};
@@ -280,6 +315,58 @@ class WindowsNetworkEngine extends NetworkEngine {
 
   @override
   Future<RecoveryReport> retryRecovery() => recoverPending();
+
+  @override
+  Future<int?> probeExit() async {
+    final control = _control;
+    final plan = _runningPlan;
+    final uri = _runningHealthUri;
+    if (control == null || plan == null || _ready == null) {
+      return null;
+    }
+    final ready = _ready!;
+    final record = _activeRecord;
+    final handle = _handle;
+    try {
+      if (ready.effectiveProxy) {
+        final port = record?.mixedPort;
+        final settings = proxy.observe();
+        if (port == null ||
+            handle == null ||
+            !settings.hasEnabledProxy ||
+            settings.serverText != '127.0.0.1:$port') {
+          throw const EngineFailure(
+            '系统代理入口已变化。',
+            code: FailureCode.systemProxyFailed,
+            step: FailureStep.verifyInbound,
+            retryable: true,
+          );
+        }
+        await _verifyInbound(port, _intent, handle);
+      }
+      if (ready.effectiveTun) {
+        final tun = (await control.configs())['tun'];
+        if (tun is! Map || tun['enable'] != true) {
+          throw const EngineFailure(
+            '虚拟网卡入口已关闭。',
+            code: FailureCode.tunUnavailable,
+            step: FailureStep.verifyInbound,
+            retryable: true,
+          );
+        }
+      }
+      if (plan.mode == RouteMode.direct || uri == null) return null;
+      return await control.proxyDelay(
+        proxyOutbound,
+        url: uri,
+        timeout: exitProbeTimeout,
+      );
+    } on EngineFailure {
+      rethrow;
+    } catch (error) {
+      throw classifyExitProbeError(error);
+    }
+  }
 
   Future<RecoveryReport> _recoverSavedSession() async {
     final RecoveryRecord? record;
@@ -819,6 +906,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     _lastRxTotal = 0;
     _lastTxTotal = 0;
     _lastSampleAt = kernelStartedAt;
+    _runningHealthUri = healthUri;
     _streamId = _randomToken(12);
     _sampleSequence = 0;
     _connRx.clear();
@@ -1358,6 +1446,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     }
     _ready = null;
     _runningPlan = null;
+    _runningHealthUri = null;
     _streamId = '';
     _sampleSequence = 0;
     _connRx.clear();

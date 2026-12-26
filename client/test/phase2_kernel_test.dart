@@ -256,6 +256,27 @@ void main() {
       registry.read(internetSettingsKey, 'ProxyOverride'),
       const RegistryValue.string(defaultProxyBypass),
     );
+    expect(await engine.probeExit(), isNull);
+    registry.write(
+      internetSettingsKey,
+      'ProxyEnable',
+      const RegistryValue.dword(0),
+    );
+    await expectLater(
+      engine.probeExit(),
+      throwsA(
+        isA<EngineFailure>().having(
+          (error) => error.code,
+          'code',
+          FailureCode.systemProxyFailed,
+        ),
+      ),
+    );
+    registry.write(
+      internetSettingsKey,
+      'ProxyEnable',
+      const RegistryValue.dword(1),
+    );
     // Temporary secret config is removed once the kernel loaded it.
     expect(paths.runtimeDir.listSync(), isEmpty);
     final journal = RecoveryJournal(paths.journalFile);

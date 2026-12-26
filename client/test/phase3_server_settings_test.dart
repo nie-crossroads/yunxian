@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yunxian/application/server_coordinator.dart';
 import 'package:yunxian/application/session_controller.dart';
 import 'package:yunxian/domain/server.dart';
 import 'package:yunxian/features/settings/server_settings_page.dart';
@@ -14,7 +15,7 @@ import 'package:yunxian/infrastructure/windows/windows_network_engine.dart';
 import 'support/fakes.dart';
 
 Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 15; i++) {
+  for (var i = 0; i < 40; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 15)),
     );
@@ -71,7 +72,10 @@ void main() {
     addTearDown(fake.dispose);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [networkEngineProvider.overrideWithValue(fake)],
+        overrides: [
+          networkEngineProvider.overrideWithValue(fake),
+          serverCatalogProvider.overrideWithValue(repository),
+        ],
         child: MaterialApp(home: ServerSettingsPage(engine: engine)),
       ),
     );
@@ -165,7 +169,10 @@ void main() {
     addTearDown(fake.dispose);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [networkEngineProvider.overrideWithValue(fake)],
+        overrides: [
+          networkEngineProvider.overrideWithValue(fake),
+          serverCatalogProvider.overrideWithValue(repository),
+        ],
         child: MaterialApp(home: ServerSettingsPage(engine: engine)),
       ),
     );
@@ -236,7 +243,12 @@ void main() {
     addTearDown(secondFake.dispose);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [networkEngineProvider.overrideWithValue(secondFake)],
+        overrides: [
+          networkEngineProvider.overrideWithValue(secondFake),
+          serverCatalogProvider.overrideWithValue(
+            JsonServerRepository(paths.serversFile),
+          ),
+        ],
         child: MaterialApp(home: ServerSettingsPage(engine: restarted)),
       ),
     );

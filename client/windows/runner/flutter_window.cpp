@@ -4,8 +4,8 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool start_hidden)
+    : start_hidden_(start_hidden), project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -27,14 +27,19 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  // --autostart starts the client hidden in the notification area; the Dart
+  // side requests the tray icon and the user opens the window from there.
+  if (!start_hidden_) {
+    flutter_controller_->engine()->SetNextFrameCallback([&]() {
+      this->Show();
+    });
 
-  // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
-  flutter_controller_->ForceRedraw();
+    // Flutter can complete the first frame before the "show window" callback
+    // is registered. The following call ensures a frame is pending to ensure
+    // the window is shown. It is a no-op if the first frame hasn't completed
+    // yet.
+    flutter_controller_->ForceRedraw();
+  }
 
   return true;
 }

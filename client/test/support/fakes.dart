@@ -1,10 +1,104 @@
 import 'dart:async';
 
 import 'package:yunxian/application/engine.dart';
+import 'package:yunxian/application/server_ports.dart';
 import 'package:yunxian/domain/engine.dart';
+import 'package:yunxian/domain/server.dart';
 import 'package:yunxian/domain/session.dart';
 import 'package:yunxian/infrastructure/platform/windows_process.dart';
 import 'package:yunxian/infrastructure/platform/windows_registry.dart';
+
+ServerProfile testServer(
+  String id, {
+  String? label,
+  String host = '192.0.2.1',
+  int port = 51820,
+  String? country,
+}) => ServerProfile(
+  id: id,
+  label: label ?? id,
+  endpoint: '$host:$port',
+  publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+  deviceId: 'windows',
+  keyRef: id,
+  addresses: const ['10.88.77.2/32'],
+  country: country,
+);
+
+class MemoryServerCatalog implements ServerCatalog {
+  MemoryServerCatalog([List<ServerProfile> initial = const []])
+    : profiles = [...initial];
+
+  final List<ServerProfile> profiles;
+  int loadCount = 0;
+  int selectCalls = 0;
+
+  @override
+  Future<List<ServerProfile>> list() async {
+    loadCount++;
+    return List.of(profiles);
+  }
+
+  @override
+  Future<void> select(String id) async {
+    selectCalls++;
+    final index = profiles.indexWhere((profile) => profile.id == id);
+    if (index < 0) throw const FormatException('找不到要选择的服务器');
+    profiles.insert(0, profiles.removeAt(index));
+  }
+}
+
+class FakeServerProber implements ServerProber {
+  @override
+  Future<void> shutdown() async {}
+
+  Future<List<ServerProbeResult>> Function(
+    List<ServerProfile> profiles,
+    Duration timeout,
+  )?
+  onProbe;
+  Future<SpeedTestResult> Function(
+    ServerProfile profile,
+    int maxBytes,
+    Duration maxDuration,
+  )?
+  onSpeedTest;
+  int probeCalls = 0;
+  int speedCalls = 0;
+  final List<String> probedIds = [];
+
+  @override
+  Future<List<ServerProbeResult>> probeLatency(
+    List<ServerProfile> profiles, {
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    probeCalls++;
+    probedIds.addAll(profiles.map((profile) => profile.id));
+    final handler = onProbe;
+    if (handler != null) return handler(profiles, timeout);
+    return [
+      for (final profile in profiles)
+        ServerProbeResult(serverId: profile.id, reachable: true, latencyMs: 40),
+    ];
+  }
+
+  @override
+  Future<SpeedTestResult> speedTest(
+    ServerProfile profile, {
+    int maxBytes = defaultSpeedTestMaxBytes,
+    Duration maxDuration = defaultSpeedTestMaxDuration,
+  }) async {
+    speedCalls++;
+    final handler = onSpeedTest;
+    if (handler != null) return handler(profile, maxBytes, maxDuration);
+    return SpeedTestResult(
+      serverId: profile.id,
+      ok: true,
+      bytes: maxBytes,
+      duration: const Duration(seconds: 1),
+    );
+  }
+}
 
 class MemoryRegistryStore implements RegistryStore {
   final Map<String, Map<String, RegistryValue>> keys = {};
@@ -76,9 +170,19 @@ class EventEngine extends NetworkEngine {
   RecoveryReport? stopReport;
   RecoveryReport initialRecovery = const RecoveryReport.none();
   RecoveryReport retryRecoveryReport = const RecoveryReport.none();
+  Future<int?> Function()? exitProbe;
+  int exitProbeCalls = 0;
 
   @override
   Stream<EngineEvent> get events => controller.stream;
+
+  @override
+  Future<int?> probeExit() async {
+    exitProbeCalls++;
+    final handler = exitProbe;
+    if (handler == null) return null;
+    return handler();
+  }
 
   @override
   Future<void> activate(SessionPlan plan) {

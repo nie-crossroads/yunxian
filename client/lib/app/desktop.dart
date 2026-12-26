@@ -59,6 +59,9 @@ class DesktopBridge with TrayListener, WindowListener {
   }
 
   Future<void> _show() async {
+    // --autostart starts with skipTaskbar enabled while hidden; restore the
+    // regular taskbar presence before the user opens the window from the tray.
+    await windowManager.setSkipTaskbar(false);
     await windowManager.show();
     await windowManager.focus();
   }

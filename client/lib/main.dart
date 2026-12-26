@@ -9,11 +9,19 @@ import 'package:window_manager/window_manager.dart';
 import 'app/desktop.dart';
 import 'app/yunxian_app.dart';
 import 'application/rules_controller.dart';
+import 'application/server_coordinator.dart';
+import 'application/server_ports.dart';
 import 'application/session_controller.dart';
+import 'application/system_signals.dart';
 import 'application/usage_controller.dart';
+import 'domain/server_selection.dart';
 import 'infrastructure/demo/demo_engine.dart';
 import 'infrastructure/mihomo/core_locator.dart';
+import 'infrastructure/mihomo/server_prober.dart';
+import 'infrastructure/platform/auto_start.dart';
 import 'infrastructure/platform/single_instance.dart';
+import 'infrastructure/platform/system_monitor.dart';
+import 'infrastructure/platform/windows_registry.dart';
 import 'infrastructure/storage/rule_repository.dart';
 import 'infrastructure/storage/usage_store.dart';
 import 'infrastructure/windows/windows_network_engine.dart';
@@ -25,6 +33,7 @@ SingleInstanceLock? _instanceLock;
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final demo = args.contains('--demo');
+  final autoStartLaunch = args.contains(autoStartArgument);
   AppPaths? paths;
   try {
     paths = AppPaths.resolve();
@@ -42,7 +51,7 @@ Future<void> main(List<String> args) async {
     }
   }
   final preferences = await _loadPreferences();
-  final desktop = await _configureWindow(demo);
+  final desktop = await _configureWindow(demo, startHidden: autoStartLaunch);
   final outcome = args.contains('--demo-timeout')
       ? DemoOutcome.timeout
       : args.contains('--demo-failure')
@@ -64,11 +73,52 @@ Future<void> main(List<String> args) async {
     90 => 90,
     _ => 30,
   };
+  final serverSelection = ServerSelectionMode.parse(
+    preferences?.getString('serverSelection'),
+  );
+  AutoStartRegistration? autoStart;
+  ServerCatalog? serverCatalog;
+  ServerProber? serverProber;
+  if (!demo && Platform.isWindows) {
+    try {
+      autoStart = AutoStartRegistration(
+        registry: WindowsRegistryStore(),
+        executablePath: Platform.resolvedExecutable,
+      );
+    } catch (error) {
+      debugPrint('云弦开机启动项初始化失败：$error');
+    }
+  }
+  if (engine is WindowsNetworkEngine) {
+    serverCatalog = engine.servers;
+    serverProber = MihomoServerProber(
+      paths: engine.paths,
+      locator: engine.locator,
+      keyStore: engine.keyStore,
+    );
+  }
+  var signals = const Stream<SystemSignal>.empty();
+  if (!demo && Platform.isWindows) {
+    final monitor = SystemMonitor();
+    monitor.start();
+    signals = monitor.signals;
+  }
   runApp(
     ProviderScope(
       overrides: [
         initialAutoReconnectProvider.overrideWithValue(autoReconnect),
         initialRetentionProvider.overrideWithValue(retention),
+        initialServerSelectionProvider.overrideWithValue(serverSelection),
+        serverSelectionSaverProvider.overrideWithValue((mode) {
+          _savePreference(
+            preferences?.setString('serverSelection', mode.name),
+            '服务器选择方式',
+          );
+        }),
+        autoStartRegistrationProvider.overrideWithValue(autoStart),
+        serverCatalogProvider.overrideWithValue(serverCatalog),
+        serverProberProvider.overrideWithValue(serverProber),
+        systemSignalStreamProvider.overrideWithValue(signals),
         if (engine != null) networkEngineProvider.overrideWithValue(engine),
         if (!demo && paths != null) ...[
           ruleRepositoryProvider.overrideWithValue(
@@ -82,20 +132,26 @@ Future<void> main(List<String> args) async {
         preferences: preferences,
         desktop: desktop,
         onAutoReconnectSaved: (value) {
-          unawaited(
-            (preferences?.setBool('autoReconnect', value) ??
-                    Future.value(false))
-                .then<void>(
-                  (saved) {
-                    if (!saved) debugPrint('云弦自动重连偏好写入失败');
-                  },
-                  onError: (Object error) {
-                    debugPrint('云弦自动重连偏好写入失败：$error');
-                  },
-                ),
+          _savePreference(
+            preferences?.setBool('autoReconnect', value),
+            '自动重连偏好',
           );
         },
       ),
+    ),
+  );
+}
+
+void _savePreference(Future<bool>? write, String label) {
+  if (write == null) return;
+  unawaited(
+    write.then<void>(
+      (saved) {
+        if (!saved) debugPrint('云弦$label写入失败');
+      },
+      onError: (Object error) {
+        debugPrint('云弦$label写入失败：$error');
+      },
     ),
   );
 }
@@ -109,7 +165,7 @@ Future<SharedPreferences?> _loadPreferences() async {
   }
 }
 
-Future<bool> _configureWindow(bool demo) async {
+Future<bool> _configureWindow(bool demo, {bool startHidden = false}) async {
   if (!supportsDesktopBridge) return false;
   try {
     await windowManager.ensureInitialized();
@@ -121,8 +177,10 @@ Future<bool> _configureWindow(bool demo) async {
           center: true,
           titleBarStyle: TitleBarStyle.hidden,
           title: demo ? '云弦 · 离线演示' : '云弦',
+          skipTaskbar: startHidden,
         ),
         () async {
+          if (startHidden) return;
           await windowManager.show();
           await windowManager.focus();
         },

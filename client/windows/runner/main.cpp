@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
@@ -25,10 +26,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // A second launch focuses the running window instead of creating a second
   // tray icon, session and kernel. The mutex name is scoped to the current
   // Windows session so separate user sessions do not block each other.
+  const auto arguments = GetCommandLineArguments();
+  const bool start_hidden =
+      std::find(arguments.begin(), arguments.end(), "--autostart") !=
+      arguments.end();
   HANDLE mutex = ::CreateMutexExW(nullptr, kSingleInstanceMutex, 0, SYNCHRONIZE);
   const DWORD mutex_error = ::GetLastError();
   if (mutex_error == ERROR_ALREADY_EXISTS || mutex_error == ERROR_ACCESS_DENIED) {
-    ActivateExistingWindow();
+    if (!start_hidden) {
+      ActivateExistingWindow();
+    }
     if (mutex != nullptr) ::CloseHandle(mutex);
     return EXIT_SUCCESS;
   }
@@ -45,12 +52,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
+  project.set_dart_entrypoint_arguments(arguments);
 
-  project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
-
-  FlutterWindow window(project);
+  FlutterWindow window(project, start_hidden);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(850, 650);
   if (!window.Create(L"\u4E91\u5F26", origin, size)) {

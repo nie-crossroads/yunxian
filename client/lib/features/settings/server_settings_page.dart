@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,8 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../application/server_coordinator.dart';
+import '../../application/server_ports.dart';
 import '../../application/session_controller.dart';
 import '../../domain/server.dart';
+import '../../domain/server_selection.dart';
 import '../../infrastructure/windows/windows_network_engine.dart';
 import '../../widgets/controls.dart';
 
@@ -20,8 +24,16 @@ class ServerSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
-  late Future<List<ServerProfile>> _profiles = widget.engine.servers.list();
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.microtask(() {
+      if (!mounted) return;
+      unawaited(ref.read(serverCoordinatorProvider.notifier).ensureLoaded());
+    });
+  }
 
   Future<void> _edit([ServerProfile? current]) async {
     final draft = await showDialog<ServerProfile>(
@@ -58,11 +70,6 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
     setState(() => _busy = true);
     try {
       await ref.read(sessionProvider.notifier).configureServers(change);
-      if (mounted) {
-        setState(() {
-          _profiles = widget.engine.servers.list();
-        });
-      }
       return true;
     } catch (error) {
       if (mounted) {
@@ -72,6 +79,27 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _probeAll() async {
+    await ref.read(serverCoordinatorProvider.notifier).probeAll();
+    _reportMessage();
+  }
+
+  Future<void> _probeOne(String serverId) async {
+    await ref.read(serverCoordinatorProvider.notifier).probeOne(serverId);
+    _reportMessage();
+  }
+
+  Future<void> _speedTest(String serverId) async {
+    await ref.read(serverCoordinatorProvider.notifier).runSpeedTest(serverId);
+    _reportMessage();
+  }
+
+  void _reportMessage() {
+    if (!mounted) return;
+    final message = ref.read(serverCoordinatorProvider).message;
+    if (message != null) _notice(message);
   }
 
   Future<void> _showDeviceKey(ServerProfile profile) async {
@@ -122,91 +150,182 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
   @override
   Widget build(BuildContext context) {
     ref.watch(sessionProvider);
+    final pool = ref.watch(serverCoordinatorProvider);
+    final coordinator = ref.read(serverCoordinatorProvider.notifier);
     final editable =
         !_busy && ref.read(sessionProvider.notifier).canConfigureServers;
+    final canTest = editable;
+    final profiles = pool.profiles;
     return Scaffold(
       appBar: AppBar(title: const Text('服务器配置')),
-      body: FutureBuilder<List<ServerProfile>>(
-        future: _profiles,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const Center(child: Text('无法读取已保存的服务器资料。'));
-          }
-          final profiles = snapshot.data;
-          if (profiles == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-            children: [
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton(
-                    onPressed: editable ? () => _edit() : null,
-                    child: const Text('添加服务器'),
-                  ),
-                  if (!editable && !_busy) const Detail('断开连接后可修改或切换服务器。'),
-                ],
-              ),
-              if (profiles.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 16),
-                  child: Text('添加本人部署的 WireGuard 服务器。'),
+      body: !pool.loaded && profiles.isEmpty
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+              children: [
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton(
+                      onPressed: editable ? () => _edit() : null,
+                      child: const Text('添加服务器'),
+                    ),
+                    if (pool.multiServer)
+                      OutlinedButton(
+                        onPressed: canTest ? _probeAll : null,
+                        child: Text(pool.probing ? '正在测试延迟…' : '测试全部延迟'),
+                      ),
+                    if (!editable && !_busy && !pool.busy)
+                      const Detail('断开连接后可修改、切换或测试服务器。'),
+                  ],
                 ),
-              for (final (index, profile) in profiles.indexed)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                if (pool.multiServer) ...[
+                  const SizedBox(height: 14),
+                  Text('服务器选择', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Row(
                     children: [
-                      Text(
-                        profile.label,
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Flexible(child: Detail(pool.mode.description)),
+                      const SizedBox(width: 16),
+                      Picker<ServerSelectionMode>(
+                        label: '服务器选择方式',
+                        options: {
+                          for (final mode in ServerSelectionMode.values)
+                            mode: mode.label,
+                        },
+                        value: pool.mode,
+                        onChanged: editable ? coordinator.setMode : null,
                       ),
-                      Detail(
-                        [
-                          profile.endpoint,
-                          if (profile.country case final country?) country,
-                          if (index == 0) '当前服务器',
-                        ].join(' · '),
-                      ),
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          if (index != 0)
-                            TextButton(
-                              onPressed: editable
-                                  ? () => _change(
-                                      () => widget.engine.servers.select(
-                                        profile.id,
-                                      ),
-                                    )
-                                  : null,
-                              child: const Text('设为当前'),
-                            ),
-                          TextButton(
-                            onPressed: editable ? () => _edit(profile) : null,
-                            child: const Text('编辑'),
-                          ),
-                          TextButton(
-                            onPressed: () => _showDeviceKey(profile),
-                            child: const Text('设备公钥'),
-                          ),
-                        ],
-                      ),
-                      const Divider(),
                     ],
                   ),
-                ),
-            ],
-          );
-        },
-      ),
+                ] else if (profiles.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Detail('单机显示可用性与延迟；添加第二台服务器后可手动切换、自动择优或故障转移。'),
+                ],
+                if (pool.message != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      pool.message!,
+                      style: TextStyle(
+                        color: Colors.red.shade600,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                if (profiles.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 16),
+                    child: Text('添加本人部署的 WireGuard 服务器。'),
+                  ),
+                for (final (index, profile) in profiles.indexed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          profile.label,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Detail(
+                          [
+                            profile.endpoint,
+                            if (profile.country case final country?) country,
+                            if (pool.selectedProfile?.id == profile.id) '当前服务器',
+                            if (index == 0 &&
+                                pool.multiServer &&
+                                pool.mode != ServerSelectionMode.manual)
+                              '首选服务器',
+                          ].join(' · '),
+                        ),
+                        const SizedBox(height: 4),
+                        Detail(
+                          _healthText(
+                            pool.healthFor(profile.id),
+                            pool.probing &&
+                                (pool.probingServerId == null ||
+                                    pool.probingServerId == profile.id),
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            if (index != 0)
+                              TextButton(
+                                onPressed: editable
+                                    ? () => _change(
+                                        () => widget.engine.servers.select(
+                                          profile.id,
+                                        ),
+                                      )
+                                    : null,
+                                child: const Text('设为当前'),
+                              ),
+                            TextButton(
+                              onPressed: editable ? () => _edit(profile) : null,
+                              child: const Text('编辑'),
+                            ),
+                            TextButton(
+                              onPressed: () => _showDeviceKey(profile),
+                              child: const Text('设备公钥'),
+                            ),
+                            TextButton(
+                              onPressed: canTest
+                                  ? () => _probeOne(profile.id)
+                                  : null,
+                              child: const Text('测试延迟'),
+                            ),
+                            TextButton(
+                              onPressed: canTest
+                                  ? () => _speedTest(profile.id)
+                                  : null,
+                              child: Text(
+                                pool.speedTesting &&
+                                        pool.speedTestingServerId == profile.id
+                                    ? '测速中…'
+                                    : '限量测速',
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (pool.speedTest case final result?
+                            when result.serverId == profile.id)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 4),
+                            child: Detail(_speedText(result), size: 13),
+                          ),
+                        const Divider(),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
     );
   }
+}
+
+String _healthText(ServerHealth? health, bool probing) {
+  if (probing) return '正在测试延迟…';
+  if (health == null) return '尚未测试延迟';
+  if (!health.reachable) {
+    final detail = health.detail;
+    return detail == null || detail.isEmpty ? '不可用' : '不可用：$detail';
+  }
+  final latency = health.latencyMs;
+  return latency == null ? '可用' : '可用 · 延迟 $latency ms';
+}
+
+String _speedText(SpeedTestResult result) {
+  if (!result.ok) return '限量测速失败：${result.detail ?? '未知原因'}';
+  final megabytes = result.bytes / (1024 * 1024);
+  final seconds = result.duration.inMilliseconds / 1000;
+  final megabytesPerSecond = result.bytesPerSecond / (1024 * 1024);
+  return '限量测速：${megabytesPerSecond.toStringAsFixed(2)} MB/s'
+      '（读取 ${megabytes.toStringAsFixed(2)} MB，用时 ${seconds.toStringAsFixed(1)} 秒；'
+      '上限 ${defaultSpeedTestMaxBytes ~/ (1024 * 1024)} MB / 5 秒）';
 }
 
 String _peerAddresses(List<String> addresses) => addresses

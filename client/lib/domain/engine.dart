@@ -19,6 +19,7 @@ enum FailureCode {
   keyUnavailable('key_unavailable'),
   exitUnreachable('exit_unreachable'),
   exitTimeout('exit_timeout'),
+  networkLost('network_lost'),
   coreStartFailed('core_start_failed'),
   coreExited('core_exited'),
   configInvalid('config_invalid'),

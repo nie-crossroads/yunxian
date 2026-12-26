@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/appearance.dart';
+import '../../application/server_coordinator.dart';
 import '../../application/session_controller.dart';
+import '../../domain/server.dart';
 import '../../domain/session.dart';
 import '../../widgets/controls.dart';
 import '../../widgets/mode_selector.dart';
@@ -49,6 +51,9 @@ class _OverviewState extends ConsumerState<Overview> {
   Widget build(BuildContext context) {
     final state = ref.watch(sessionProvider);
     final actions = ref.read(sessionProvider.notifier);
+    final selectedProfile = ref
+        .watch(serverCoordinatorProvider)
+        .selectedProfile;
     final colors = Palette.of(context);
     final connected = state.phase == SessionPhase.running;
     final direct = connected && state.mode == RouteMode.direct;
@@ -122,13 +127,17 @@ class _OverviewState extends ConsumerState<Overview> {
         totalUnit = 'MB';
       }
     }
-    final serverLabel = state.serverLabel ?? engine?.serverLabel;
+    final serverLabel =
+        (connected ? state.serverLabel : null) ??
+        selectedProfile?.label ??
+        engine?.serverLabel;
     final endpoint = direct
         ? '直连模式 · 服务器未使用'
         : widget.demo
         ? 'IP 203.0.113.10 · 日本'
         : serverLabel != null
-        ? 'IP ${engine?.serverHost ?? '地址未填写'} · ${engine?.serverCountry ?? '国家未填写'}'
+        ? 'IP ${_serverHost(selectedProfile) ?? engine?.serverHost ?? '地址未填写'} · '
+              '${selectedProfile?.country ?? engine?.serverCountry ?? '国家未填写'}'
         : '添加本人部署的服务器后可连接';
 
     return Column(
@@ -463,6 +472,15 @@ class _OverviewState extends ConsumerState<Overview> {
         ),
       ],
     );
+  }
+
+  String? _serverHost(ServerProfile? profile) {
+    if (profile == null) return null;
+    try {
+      return profile.parsedEndpoint.host;
+    } on FormatException {
+      return null;
+    }
   }
 
   String _elapsed(DateTime? startedAt) {

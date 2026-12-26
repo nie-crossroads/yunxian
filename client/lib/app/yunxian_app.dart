@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../application/server_coordinator.dart';
 import '../application/session_controller.dart';
 import '../application/usage_controller.dart';
 import '../domain/session.dart';
@@ -183,6 +184,10 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
   @override
   Widget build(BuildContext context) {
     ref.listen(sessionProvider, (_, state) => _updateTray(state));
+    ref.listen(
+      serverCoordinatorProvider.select((pool) => pool.busy),
+      (_, _) => _updateTray(ref.read(sessionProvider)),
+    );
     final colors = Palette.of(context);
     return Scaffold(
       backgroundColor: colors.panel,

@@ -154,6 +154,119 @@ String buildMihomoConfig({
   return out.toString();
 }
 
+class ProbeProxyEntry {
+  const ProbeProxyEntry({
+    required this.name,
+    required this.server,
+    required this.privateKeyBase64,
+  });
+
+  final String name;
+  final ServerProfile server;
+  final String privateKeyBase64;
+}
+
+/// Minimal kernel configuration used only for short-lived latency and speed
+/// probes. It never creates TUN or changes system proxy settings.
+String buildProbeConfig({
+  required List<ProbeProxyEntry> entries,
+  required int mixedPort,
+  required int controllerPort,
+  required String controllerSecret,
+  String logLevel = 'warning',
+}) {
+  if (entries.isEmpty) throw ArgumentError('entries must not be empty');
+  if (mixedPort < 1 || mixedPort > 65535) {
+    throw ArgumentError.value(mixedPort, 'mixedPort');
+  }
+  if (controllerPort < 1 ||
+      controllerPort > 65535 ||
+      controllerPort == mixedPort) {
+    throw ArgumentError.value(controllerPort, 'controllerPort');
+  }
+  if (controllerSecret.isEmpty) {
+    throw ArgumentError('controllerSecret must not be empty');
+  }
+  final out = StringBuffer();
+  void line(String text) => out.writeln(text);
+  String q(Object value) => jsonEncode(value);
+  line('mixed-port: $mixedPort');
+  line('allow-lan: false');
+  line('bind-address: 127.0.0.1');
+  line('mode: rule');
+  line('log-level: $logLevel');
+  line('ipv6: true');
+  line('external-controller: 127.0.0.1:$controllerPort');
+  line('external-controller-cors:');
+  line('  allow-origins: []');
+  line('  allow-private-network: false');
+  line('secret: ${q(controllerSecret)}');
+  line('unified-delay: false');
+  line('find-process-mode: off');
+  line('geodata-mode: false');
+  line('geo-auto-update: false');
+  line('profile:');
+  line('  store-selected: false');
+  line('  store-fake-ip: false');
+  line('tun:');
+  line('  enable: false');
+  line('dns:');
+  line('  enable: true');
+  line('  ipv6: true');
+  line('  enhanced-mode: fake-ip');
+  line('  fake-ip-range: 198.18.0.1/16');
+  line('  default-nameserver:');
+  for (final ns in const ['223.5.5.5', '119.29.29.29']) {
+    line('    - ${q(ns)}');
+  }
+  line('  proxy-server-nameserver:');
+  for (final ns in const ['223.5.5.5', '119.29.29.29']) {
+    line('    - ${q(ns)}');
+  }
+  line('  nameserver:');
+  for (final ns in const ['223.5.5.5', '119.29.29.29', 'tls://1.1.1.1:853']) {
+    line('    - ${q(ns)}');
+  }
+  line('  fallback:');
+  for (final ns in const ['tls://1.1.1.1:853', 'tls://8.8.4.4:853']) {
+    line('    - ${q(ns)}');
+  }
+  line('  fallback-filter:');
+  line('    geoip: true');
+  line('    geoip-code: CN');
+  line('    ipcidr:');
+  line('      - 240.0.0.0/4');
+  line('proxies:');
+  for (final entry in entries) {
+    final server = entry.server;
+    final endpoint = server.parsedEndpoint;
+    final v4 = _firstAddress(server.addresses, ipv6: false);
+    final v6 = _firstAddress(server.addresses, ipv6: true);
+    line('  - name: ${q(entry.name)}');
+    line('    type: wireguard');
+    line('    server: ${q(endpoint.host)}');
+    line('    port: ${endpoint.port}');
+    if (v4 != null) line('    ip: ${q(v4)}');
+    if (v6 != null) line('    ipv6: ${q(v6)}');
+    line('    private-key: ${q(entry.privateKeyBase64)}');
+    line('    public-key: ${q(server.publicKey)}');
+    line('    allowed-ips:');
+    for (final route in server.allowedRoutes) {
+      line('      - ${q(route)}');
+    }
+    line('    udp: true');
+    line('    mtu: ${server.mtu}');
+    line('    persistent-keepalive: ${server.persistentKeepalive}');
+    line('    remote-dns-resolve: false');
+  }
+  line('rules:');
+  // Speed tests use the mixed port. Batch latency checks address each
+  // outbound explicitly via the control API and need no mixed-port route.
+  final outbound = entries.length == 1 ? entries.single.name : 'REJECT';
+  line('  - ${q('MATCH,$outbound')}');
+  return out.toString();
+}
+
 String? _firstAddress(List<String> addresses, {required bool ipv6}) {
   for (final raw in addresses) {
     final address = raw.split('/').first.trim();

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/session_controller.dart';
 import '../../application/usage_controller.dart';
 import '../../infrastructure/mihomo/geo_updater.dart';
+import '../../infrastructure/platform/auto_start.dart';
 import '../../infrastructure/windows/windows_network_engine.dart';
 import '../../widgets/controls.dart';
 import 'server_settings_page.dart';
@@ -37,6 +38,44 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _autoStart = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (!widget.demo) {
+      try {
+        _autoStart =
+            ref.read(autoStartRegistrationProvider)?.isEnabled ?? false;
+      } catch (error) {
+        debugPrint('云弦读取开机启动状态失败：$error');
+      }
+    }
+  }
+
+  void _toggleAutoStart(bool value) {
+    if (widget.demo) {
+      setState(() => _autoStart = value);
+      return;
+    }
+    final registration = ref.read(autoStartRegistrationProvider);
+    if (registration == null) {
+      _notice('当前环境无法写入开机启动项。');
+      return;
+    }
+    try {
+      final ok = registration.setEnabled(value);
+      if (!ok) throw StateError('开机启动项写入后未生效');
+      if (mounted) setState(() => _autoStart = value);
+    } catch (error) {
+      debugPrint('云弦更新开机启动项失败：$error');
+      if (!mounted) return;
+      _notice('无法更新开机启动设置，请检查当前用户注册表权限。');
+    }
+  }
+
+  void _notice(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+
+  @override
   Widget build(BuildContext context) {
     final state = ref.watch(sessionProvider);
     final networkEngine = ref.watch(networkEngineProvider);
@@ -58,11 +97,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         ControlRow(
           label: '开机时启动',
-          description: widget.demo ? '登录 Windows 后启动并最小化到托盘' : '系统启动集成暂未开放',
+          description: widget.demo
+              ? '登录 Windows 后启动并最小化到托盘'
+              : (ref.read(autoStartRegistrationProvider) == null
+                    ? '当前环境无法写入开机启动项'
+                    : '登录 Windows 后启动并最小化到托盘，不自动连接'),
           control: LabeledSwitch(
             '开机时启动',
             _autoStart,
-            widget.demo ? (value) => setState(() => _autoStart = value) : null,
+            widget.demo || ref.read(autoStartRegistrationProvider) != null
+                ? _toggleAutoStart
+                : null,
           ),
         ),
         ControlRow(

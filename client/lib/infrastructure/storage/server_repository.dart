@@ -1,15 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../application/server_ports.dart';
 import '../../domain/server.dart';
 
 /// Server metadata in schema version 1. The first entry is the selected server.
 /// Device keys live in the DPAPI-backed store and are referenced by `keyRef`.
-class JsonServerRepository {
+class JsonServerRepository implements ServerCatalog {
   JsonServerRepository(this.file);
 
   final File file;
 
+  @override
   Future<List<ServerProfile>> list() async {
     if (!await file.exists()) return const [];
     final text = await file.readAsString();
@@ -37,6 +39,7 @@ class JsonServerRepository {
     }
   });
 
+  @override
   Future<void> select(String id) => _mutate((profiles) {
     final index = profiles.indexWhere((item) => item.id == id);
     if (index < 0) throw const FormatException('找不到要选择的服务器');

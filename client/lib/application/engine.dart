@@ -99,6 +99,11 @@ abstract class NetworkEngine {
   /// Runtime events for the current activation. Empty for demo engines.
   Stream<EngineEvent> get events => const Stream<EngineEvent>.empty();
 
+  /// Re-checks the exit of the running session after a network change or
+  /// resume. Returns the measured latency, or null when no remote exit is in
+  /// use. Throws [EngineFailure] when the exit is no longer usable.
+  Future<int?> probeExit() async => null;
+
   /// Static diagnostics. Null for engines without diagnostics.
   Future<EngineSnapshot?> inspect() async => null;
 
