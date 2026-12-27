@@ -50,8 +50,8 @@ class YunxianApp extends ConsumerStatefulWidget {
 }
 
 class _YunxianAppState extends ConsumerState<YunxianApp> {
-  late bool _dark = widget.preferences?.getBool('dark') ?? false;
-  late int _retention = switch (widget.preferences?.getInt('retentionDays')) {
+  late bool _dark = widget.preferences?.get('dark') == true;
+  late int _retention = switch (widget.preferences?.get('retentionDays')) {
     0 => 0,
     90 => 90,
     _ => 30,
@@ -79,15 +79,27 @@ class _YunxianAppState extends ConsumerState<YunxianApp> {
         setState(() => _dark = value);
         _save(widget.preferences?.setBool('dark', value));
       },
-      onRetentionChanged: (value) {
-        setState(() => _retention = value);
-        _save(widget.preferences?.setInt('retentionDays', value));
-        if (!widget.demo) {
-          unawaited(ref.read(usageProvider.notifier).setRetention(value));
-        }
-      },
+      onRetentionChanged: _setRetention,
     ),
   );
+
+  Future<bool> _setRetention(int value) async {
+    final prefs = widget.preferences;
+    if (!widget.demo && prefs != null) {
+      // Saving the user's choice must precede any irreversible history purge.
+      try {
+        if (!await prefs.setInt('retentionDays', value)) return false;
+      } catch (_) {
+        return false;
+      }
+    }
+    if (!mounted) return false;
+    setState(() => _retention = value);
+    if (!widget.demo) {
+      await ref.read(usageProvider.notifier).setRetention(value);
+    }
+    return true;
+  }
 
   void _save(Future<bool>? write) {
     if (write == null) return;
@@ -96,8 +108,8 @@ class _YunxianAppState extends ConsumerState<YunxianApp> {
         (saved) {
           if (!saved) debugPrint('云弦偏好写入失败');
         },
-        onError: (Object error) {
-          debugPrint('云弦偏好写入失败：$error');
+        onError: (Object _) {
+          debugPrint('云弦偏好写入失败');
         },
       ),
     );
@@ -119,7 +131,7 @@ class _Shell extends ConsumerStatefulWidget {
   final bool dark;
   final int retention;
   final ValueChanged<bool> onThemeChanged;
-  final ValueChanged<int> onRetentionChanged;
+  final Future<bool> Function(int) onRetentionChanged;
   final ValueChanged<bool>? onAutoReconnectSaved;
 
   @override

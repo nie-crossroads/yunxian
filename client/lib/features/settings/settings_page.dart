@@ -30,7 +30,7 @@ class SettingsPage extends ConsumerStatefulWidget {
   final bool dark;
   final ValueChanged<bool> onThemeChanged;
   final int retention;
-  final ValueChanged<int> onRetentionChanged;
+  final Future<bool> Function(int) onRetentionChanged;
   final ValueChanged<bool>? onAutoReconnectSaved;
 
   @override
@@ -40,6 +40,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _autoStart = false;
   bool _savingConnect = false;
+  bool _savingRetention = false;
 
   Future<void> _setAutoConnect(bool enabled) async {
     setState(() => _savingConnect = true);
@@ -96,6 +97,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(sessionProvider);
+    final paused = ref.watch(preferencesUnavailableProvider);
     final autoConnect = ref.watch(extrasProvider).autoConnect;
     final networkEngine = ref.watch(networkEngineProvider);
     final engine = state.engine;
@@ -109,6 +111,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 12),
         if (widget.demo) const Detail('开机启动和自动重连仅用于交互演示。'),
+        if (paused)
+          const Detail(
+            '无法读取偏好，已暂停保存偏好、登录自动连接和历史统计读写。'
+            '请从托盘退出云弦，检查 shared_preferences.json 的权限、文件内容和统计保留时间，修复后再打开。',
+          ),
         ControlRow(
           label: '深色模式',
           description: '切换窗口和插画的明暗',
@@ -140,7 +147,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             control: LabeledSwitch(
               '开机自动连接',
               autoConnect,
-              !_savingConnect && (_autoStart || autoConnect)
+              !paused && !_savingConnect && (_autoStart || autoConnect)
                   ? _setAutoConnect
                   : null,
             ),
@@ -158,14 +165,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ControlRow(
           label: '统计保留时间',
           description: widget.demo ? null : '缩短保留期前会先说明将被清除的历史；不保留时仍显示实时流量',
-          control: Picker<int>(
-            label: '统计保留时间',
-            options: const {30: '30 天', 90: '90 天', 0: '不保留'},
-            value: widget.retention,
-            onChanged: _changeRetention,
-          ),
+          control: paused
+              ? const Detail('已暂停')
+              : Picker<int>(
+                  label: '统计保留时间',
+                  options: const {30: '30 天', 90: '90 天', 0: '不保留'},
+                  value: widget.retention,
+                  onChanged: _savingRetention ? null : _changeRetention,
+                ),
         ),
-        if (!widget.demo) const QuotaSetting(),
+        if (!widget.demo && !paused) const QuotaSetting(),
         if (!widget.demo)
           ControlRow(
             label: '本机引擎',
@@ -251,20 +260,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _changeRetention(int value) async {
-    if (value == widget.retention) return;
-    if (widget.demo) {
-      widget.onRetentionChanged(value);
-      return;
-    }
+    if (value == widget.retention || _savingRetention) return;
     final shortening =
         value == 0 || (widget.retention > 0 && value < widget.retention);
-    if (!shortening) {
-      widget.onRetentionChanged(value);
-      return;
+    if (!widget.demo && shortening && !await _confirmRetention(value)) return;
+    if (!mounted) return;
+    setState(() => _savingRetention = true);
+    final saved = await widget.onRetentionChanged(value);
+    if (!mounted) return;
+    setState(() => _savingRetention = false);
+    if (!saved) {
+      _notice('无法保存统计保留时间，未更改历史。请检查偏好文件和写入权限。');
     }
+  }
+
+  Future<bool> _confirmRetention(int value) async {
     final usage = ref.read(usageProvider.notifier);
     await usage.ready;
-    if (!mounted) return;
+    if (!mounted) return false;
     final removed = usage.previewRetentionChange(value);
     final detail = value == 0
         ? (removed.isEmpty
@@ -290,9 +303,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ],
       ),
     );
-    if (confirmed == true && mounted) {
-      widget.onRetentionChanged(value);
-    }
+    return confirmed == true;
   }
 
   Future<void> _openGeoDialog(WindowsNetworkEngine engine) async {

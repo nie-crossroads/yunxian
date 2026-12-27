@@ -1,5 +1,8 @@
 # Local toolchains and workspace state
 /.flutter-sdk/
+/dist/
+*.yxbak
+*.yxbak.*
 /.workbuddy/
 /.codex/
 /.vscode/

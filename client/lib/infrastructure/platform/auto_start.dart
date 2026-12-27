@@ -42,7 +42,9 @@ class AutoStartRegistration {
     if (enabled) {
       registry.ensureKey(windowsRunKey);
       registry.write(windowsRunKey, valueName, RegistryValue.string(command));
-    } else {
+    } else if (isEnabled) {
+      // Another installation may have replaced this value since the switch
+      // was rendered. Only remove this executable's own startup command.
       registry.delete(windowsRunKey, valueName);
     }
     return isEnabled == enabled;

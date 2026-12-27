@@ -50,6 +50,9 @@ class AppPaths {
         _env(env, 'APPDATA') ??
         Directory.systemTemp.path;
     final rootPath = _env(env, 'YUNXIAN_APP_DATA') ?? _join(local, 'Yunxian');
+    if (rootPath.trim().isEmpty) {
+      throw const FormatException('应用数据目录为空');
+    }
     final candidates = <String>[
       if (_env(env, 'YUNXIAN_CORE_DIR') case final explicit?) explicit,
       _join(Directory(executable).parent.path, 'core'),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/appearance.dart';
+import '../../application/extra_preferences.dart';
 import '../../application/session_controller.dart';
 import '../../application/usage_controller.dart';
 import '../../domain/usage.dart';
@@ -335,7 +336,10 @@ class _RealUsagePageState extends ConsumerState<_RealUsagePage> {
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(child: Detail('正在读取本机统计…')),
           )
-        else if (usage.retentionDays <= 0) ...[
+        else if (ref.watch(preferencesUnavailableProvider)) ...[
+          const _UsageNotice('偏好读取失败，已保留本机历史并暂停统计读写。请在设置页查看修复方法。'),
+          const SizedBox(height: 18),
+        ] else if (usage.retentionDays <= 0) ...[
           const _UsageNotice('当前保留期设置为“不保留”，历史不会写入磁盘；实时流量和活动连接仍然可用。'),
           const SizedBox(height: 18),
           _summaryRow(today, week, month, colors),

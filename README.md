@@ -2,7 +2,7 @@
 
 云弦是面向个人自建 WireGuard 服务器的网络客户端。优先开发 Windows 桌面版，后续适配 Android。
 
-**Windows 本机引擎与恢复机制已完成第 2 阶段受控验收。** 第 3 阶段使用本人 AWS 悉尼服务器验收，设置页可登记和切换自有 WireGuard 服务器。Flutter 工程在 [client/](client/)，验收脚本与报告在 [tool/](tool/)。本地工作区的构建步骤和验收交接见 `docs/testing.md`。
+**Windows x64 自用版**　[安装与使用手册](packaging/windows/Manual.txt) · [构建与验收](packaging/windows/README.md) · [Flutter 客户端](client/) · [验收工具](tool/)
 
 [查看四页布局](preview/pages.png) · [概览大图](preview/yunxian.png) · [下拉菜单](preview/menus.png)
 

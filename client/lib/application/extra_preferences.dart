@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 final loginLaunchProvider = Provider<bool>((ref) => false);
 final preferencesProvider = Provider<SharedPreferences?>((ref) => null);
+final preferencesUnavailableProvider = Provider<bool>((ref) => false);
 
 final extrasProvider = NotifierProvider<ExtraPreferences, ExtraOptions>(
   ExtraPreferences.new,

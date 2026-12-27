@@ -136,8 +136,12 @@ Future<void> main(List<String> args) async {
               ? 'phase2_live_acceptance_report.json'
               : 'phase2_acceptance_report.json'}';
   final liveDataPlane = args.contains('--live-data-plane') || supplement;
+  final skipTun = args.contains('--skip-tun');
+  if (skipTun && liveDataPlane) {
+    throw ArgumentError('--skip-tun is incompatible with live TUN tests.');
+  }
   final useRealRegistry =
-      !liveDataPlane && !args.contains('--no-real-registry');
+      !skipTun && !liveDataPlane && !args.contains('--no-real-registry');
   final rec = Recorder();
   stdout.writeln(
     'Yunxian phase-2 acceptance: core=${coreCandidate.path} peer=$peerPath',
@@ -1132,11 +1136,13 @@ Future<void> main(List<String> args) async {
       'environment.privilege',
       'acceptance process privilege',
       true,
-      isAdmin
+      skipTun
+          ? 'TUN activation skipped, isolated proxy registry'
+          : isAdmin
           ? 'administrator: live data plane ${liveDataPlane ? 'requested' : 'requires --live-data-plane in the isolated lab'}'
           : 'standard user: TUN permission failure classified',
     );
-    if (!isAdmin) {
+    if (!isAdmin && !skipTun) {
       final mem = _memoryRegistry();
       final engine = WindowsNetworkEngine(
         paths: paths,
@@ -1390,7 +1396,7 @@ Future<void> main(List<String> args) async {
       if (!liveDataPlane || supplement)
         'T07 live TUN-only/dual IPv4 TCP matrix and continuity',
       if (!liveDataPlane || supplement) 'T08 GeoIP(CN) isolated IP literal',
-      if (isAdmin) 'T07 standard-user TUN denial',
+      if (isAdmin || skipTun) 'T07 standard-user TUN denial',
       if (strictRouteAb)
         'T08 missing region data negative case (separate from DNS A/B)',
       if (dnsAbRemaining) 'DNS A/B direct-mode pairs (covered by prior report)',

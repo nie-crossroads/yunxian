@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider_windows/path_provider_windows.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -24,6 +25,7 @@ import 'infrastructure/platform/single_instance.dart';
 import 'infrastructure/platform/system_monitor.dart';
 import 'infrastructure/platform/windows_registry.dart';
 import 'infrastructure/storage/event_log.dart';
+import 'infrastructure/storage/preferences.dart';
 import 'infrastructure/storage/rule_repository.dart';
 import 'infrastructure/storage/usage_store.dart';
 import 'infrastructure/windows/windows_network_engine.dart';
@@ -52,7 +54,8 @@ Future<void> main(List<String> args) async {
       paths = null;
     }
   }
-  final preferences = await _loadPreferences();
+  // A demo retention change must never purge real history on the next launch.
+  final preferences = demo || paths == null ? null : await _loadPreferences();
   final desktop = await _configureWindow(demo, startHidden: autoStartLaunch);
   final outcome = args.contains('--demo-timeout')
       ? DemoOutcome.timeout
@@ -69,14 +72,15 @@ Future<void> main(List<String> args) async {
       debugPrint('云弦本机引擎初始化失败：$error');
     }
   }
-  final autoReconnect = preferences?.getBool('autoReconnect') ?? true;
-  final retention = switch (preferences?.getInt('retentionDays')) {
+  final autoReconnect = preferences?.get('autoReconnect') != false;
+  final retention = switch (preferences?.get('retentionDays')) {
     0 => 0,
     90 => 90,
     _ => 30,
   };
+  final selection = preferences?.get('serverSelection');
   final serverSelection = ServerSelectionMode.parse(
-    preferences?.getString('serverSelection'),
+    selection is String ? selection : null,
   );
   AutoStartRegistration? autoStart;
   ServerCatalog? serverCatalog;
@@ -120,6 +124,8 @@ Future<void> main(List<String> args) async {
         eventLogProvider.overrideWithValue(log),
         loginLaunchProvider.overrideWithValue(loginLaunch),
         if (!demo) preferencesProvider.overrideWithValue(preferences),
+        if (!demo && preferences == null)
+          preferencesUnavailableProvider.overrideWithValue(true),
         initialAutoReconnectProvider.overrideWithValue(autoReconnect),
         initialRetentionProvider.overrideWithValue(retention),
         initialServerSelectionProvider.overrideWithValue(serverSelection),
@@ -169,8 +175,8 @@ void _savePreference(Future<bool>? write, String label) {
       (saved) {
         if (!saved) debugPrint('云弦$label写入失败');
       },
-      onError: (Object error) {
-        debugPrint('云弦$label写入失败：$error');
+      onError: (Object _) {
+        debugPrint('云弦$label写入失败');
       },
     ),
   );
@@ -178,9 +184,14 @@ void _savePreference(Future<bool>? write, String label) {
 
 Future<SharedPreferences?> _loadPreferences() async {
   try {
-    return await SharedPreferences.getInstance();
-  } catch (error) {
-    debugPrint('云弦偏好读取失败：$error');
+    return await openPreferences(
+      dataOverride: Platform.environment['YUNXIAN_APP_DATA'],
+      windowsSupportDirectory: Platform.isWindows
+          ? PathProviderWindows().getApplicationSupportPath
+          : null,
+    );
+  } catch (_) {
+    debugPrint('云弦偏好读取失败');
     return null;
   }
 }

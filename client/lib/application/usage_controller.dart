@@ -74,8 +74,13 @@ class UsageController extends Notifier<UsageUiState> {
     _dirty = false;
     _replaceBackup = false;
     _retentionDate = null;
-    _store = ref.watch(usageStoreProvider);
-    final retention = _normalizeRetention(ref.watch(initialRetentionProvider));
+    // A real zero retention clears stored history. On a preferences error
+    // keep reporting live traffic without touching either ledger generation.
+    final paused = ref.watch(preferencesUnavailableProvider);
+    _store = paused ? null : ref.watch(usageStoreProvider);
+    final retention = paused
+        ? 0
+        : _normalizeRetention(ref.watch(initialRetentionProvider));
     final ledger = UsageLedger(retentionDays: retention)
       ..trackQuota = ref.read(extrasProvider).quotaGB > 0;
     ref.listen(extrasProvider.select((options) => options.quotaGB > 0), (
