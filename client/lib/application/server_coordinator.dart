@@ -334,6 +334,25 @@ class ServerCoordinator extends Notifier<ServerPoolState> {
     }
   }
 
+  /// A diagnostic must not influence the automatic selection counters.
+  Future<ServerProbeResult?> diagnoseSelected({
+    required bool Function() stillIdle,
+  }) async {
+    await ensureLoaded();
+    if (_disposed || state.busy || !stillIdle()) return null;
+    final profile = state.selectedProfile;
+    final prober = ref.read(serverProberProvider);
+    if (profile == null || prober == null) return null;
+    state = state.copyWith(probing: true, probingServerId: profile.id);
+    try {
+      return (await prober.probeLatency([profile])).single;
+    } finally {
+      if (!_disposed) {
+        state = state.copyWith(probing: false, probingServerId: null);
+      }
+    }
+  }
+
   Future<void> probeOne(
     String serverId, {
     Duration timeout = const Duration(seconds: 6),

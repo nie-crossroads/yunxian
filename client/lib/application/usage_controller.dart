@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/usage.dart';
 import '../infrastructure/storage/usage_store.dart';
 import 'engine.dart';
+import 'extra_preferences.dart';
 
 final usageStoreProvider = Provider<UsageStore?>((ref) => null);
 final initialRetentionProvider = Provider<int>((ref) => 30);
@@ -75,7 +76,19 @@ class UsageController extends Notifier<UsageUiState> {
     _retentionDate = null;
     _store = ref.watch(usageStoreProvider);
     final retention = _normalizeRetention(ref.watch(initialRetentionProvider));
-    final ledger = UsageLedger(retentionDays: retention);
+    final ledger = UsageLedger(retentionDays: retention)
+      ..trackQuota = ref.read(extrasProvider).quotaGB > 0;
+    ref.listen(extrasProvider.select((options) => options.quotaGB > 0), (
+      _,
+      enabled,
+    ) {
+      state.ledger.trackQuota = enabled;
+      if (!enabled) {
+        state.ledger.resetCarry();
+        _replaceBackup = true;
+        _markDirty();
+      }
+    });
     if (_store != null) {
       _loading = _load(_store!, ledger, _epoch);
     } else {
@@ -100,7 +113,10 @@ class UsageController extends Notifier<UsageUiState> {
 
   Future<void> _load(UsageStore store, UsageLedger initial, int epoch) async {
     try {
-      final loaded = await store.load(retentionDays: initial.retentionDays);
+      final loaded = await store.load(
+        retentionDays: initial.retentionDays,
+        trackQuota: initial.trackQuota,
+      );
       if (_disposed || epoch != _epoch) return;
       // Keep samples that arrived while the file was being read.
       if (identical(state.ledger, initial)) {
@@ -120,6 +136,8 @@ class UsageController extends Notifier<UsageUiState> {
             }
           }
         }
+        loaded.trackQuota = initial.trackQuota;
+        if (!loaded.trackQuota) loaded.resetCarry();
         loaded.mergeStreamsFrom(initial);
         state = state.copyWith(ledger: loaded, loaded: true);
       }

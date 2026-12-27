@@ -57,6 +57,7 @@ class RulesUiState {
 
 class RulesController extends Notifier<RulesUiState> {
   JsonRuleRepository? _repository;
+  Future<void> ready = Future.value();
   bool _disposed = false;
 
   @override
@@ -65,7 +66,7 @@ class RulesController extends Notifier<RulesUiState> {
     ref.onDispose(() => _disposed = true);
     _repository = ref.watch(ruleRepositoryProvider);
     if (_repository != null) {
-      unawaited(_load(_repository!));
+      ready = _load(_repository!);
     } else {
       return const RulesUiState(loaded: true);
     }

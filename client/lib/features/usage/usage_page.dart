@@ -8,6 +8,7 @@ import '../../application/session_controller.dart';
 import '../../application/usage_controller.dart';
 import '../../domain/usage.dart';
 import '../../widgets/controls.dart';
+import 'quota_widgets.dart';
 
 class UsagePage extends StatelessWidget {
   const UsagePage({super.key, required this.demo});
@@ -313,6 +314,7 @@ class _RealUsagePageState extends ConsumerState<_RealUsagePage> {
         ),
         const SizedBox(height: 10),
         const Detail('统计本机已接管的流量（包含其中的直连流量）；云端计费以服务商控制台为准。'),
+        const QuotaProgress(),
         if (usage.error != null) ...[
           const SizedBox(height: 8),
           Text(

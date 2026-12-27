@@ -43,11 +43,16 @@ class DesktopBridge with TrayListener, WindowListener {
     _ready = !_closed;
   }
 
-  Future<void> render(SessionState state, bool canToggle) {
+  Future<void> render(
+    SessionState state,
+    bool canToggle, {
+    int quotaThreshold = 0,
+  }) {
     _updates = _updates
         .then((_) async {
           if (!_ready) return;
-          await trayManager.setToolTip('云弦 · ${state.label}');
+          final quota = quotaThreshold == 0 ? '' : ' · 本月流量已达 $quotaThreshold%';
+          await trayManager.setToolTip('云弦 · ${state.label}$quota');
           _toggleItem.label = state.phase.actionLabel;
           _toggleItem.disabled = !canToggle;
           await trayManager.setContextMenu(_menu);

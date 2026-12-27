@@ -11,6 +11,7 @@ import '../../domain/server.dart';
 import '../../domain/session.dart';
 import '../../widgets/controls.dart';
 import '../../widgets/mode_selector.dart';
+import '../settings/network_dialog.dart';
 
 class Overview extends ConsumerStatefulWidget {
   const Overview({
@@ -326,6 +327,22 @@ class _OverviewState extends ConsumerState<Overview> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(child: Detail(endpoint)),
+                    if (!widget.demo)
+                      IconButton(
+                        tooltip: connected ? '检测外网 IP（当前分流）' : '检测外网 IP（本机直连）',
+                        icon: const Icon(Icons.public, size: 17),
+                        color: colors.accent,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 32,
+                          height: 26,
+                        ),
+                        style: const ButtonStyle(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () =>
+                            showNetworkChecks(context, full: false),
+                      ),
                     if (connected &&
                         !direct &&
                         (widget.demo || state.latencyMs != null))

@@ -317,6 +317,12 @@ class WindowsNetworkEngine extends NetworkEngine {
   Future<RecoveryReport> retryRecovery() => recoverPending();
 
   @override
+  int? get mixedPort => _ready == null ? null : _activeRecord?.mixedPort;
+
+  @override
+  void checkIdleProxy() => proxy.ensureNoConflict();
+
+  @override
   Future<int?> probeExit() async {
     final control = _control;
     final plan = _runningPlan;
@@ -355,7 +361,19 @@ class WindowsNetworkEngine extends NetworkEngine {
           );
         }
       }
-      if (plan.mode == RouteMode.direct || uri == null) return null;
+    } on EngineFailure {
+      rethrow;
+    } catch (error) {
+      throw EngineFailure(
+        '无法确认当前会话入口。',
+        code: FailureCode.intakeChangeFailed,
+        step: FailureStep.verifyInbound,
+        retryable: true,
+        cause: error,
+      );
+    }
+    if (plan.mode == RouteMode.direct || uri == null) return null;
+    try {
       return await control.proxyDelay(
         proxyOutbound,
         url: uri,

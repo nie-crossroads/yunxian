@@ -104,6 +104,13 @@ abstract class NetworkEngine {
   /// use. Throws [EngineFailure] when the exit is no longer usable.
   Future<int?> probeExit() async => null;
 
+  /// The current session's loopback proxy. Never substitute a direct request
+  /// when a running session has lost its port.
+  int? get mixedPort => null;
+
+  /// Checks for existing proxy or PAC settings without taking ownership.
+  void checkIdleProxy() {}
+
   /// Static diagnostics. Null for engines without diagnostics.
   Future<EngineSnapshot?> inspect() async => null;
 

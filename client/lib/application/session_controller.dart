@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/engine.dart';
 import '../domain/session.dart';
+import '../infrastructure/storage/event_log.dart';
 import 'engine.dart';
+import 'extra_preferences.dart';
 import 'rules_controller.dart';
 import 'server_coordinator.dart';
 import 'system_signals.dart';
@@ -31,6 +33,20 @@ final sessionProvider = NotifierProvider<SessionController, SessionState>(
 
 class SessionController extends Notifier<SessionState> {
   int _revision = 0;
+  int _networkVersion = 0;
+
+  /// Used by manual checks to discard results after a connection or network change.
+  (int, int) get checkVersion => (_revision, _networkVersion);
+  bool _loginHandled = false;
+  bool _manualIntent = false;
+  bool _waitingForLoginNetwork = false;
+
+  void cancelPendingLogin() {
+    _manualIntent = true;
+    if (_waitingForLoginNetwork) unawaited(stop());
+  }
+
+  late EventLog _log;
   int _sessionId = 0;
   NetworkEngine? _engine;
   StreamSubscription<EngineEvent>? _subscription;
@@ -61,6 +77,7 @@ class SessionController extends Notifier<SessionState> {
     if (engine == null || !canConfigureServers) {
       throw StateError('请先断开当前会话并处理待恢复的系统设置');
     }
+    _manualIntent = true;
     return _serverChange = _configureServers(engine, change);
   }
 
@@ -114,6 +131,27 @@ class SessionController extends Notifier<SessionState> {
   SessionState build() {
     final engine = ref.watch(networkEngineProvider);
     _engine = engine;
+    _log = ref.read(eventLogProvider);
+    listenSelf((before, after) {
+      if (before?.phase == after.phase &&
+          before?.reconnectAttempt == after.reconnectAttempt &&
+          before?.failure?.code == after.failure?.code) {
+        return;
+      }
+      _log.record(
+        RuntimeEvent.session,
+        switch (after.phase) {
+          SessionPhase.failed => Outcome.failed,
+          SessionPhase.reconnecting => Outcome.waiting,
+          SessionPhase.connecting || SessionPhase.stopping => Outcome.started,
+          _ => Outcome.passed,
+        },
+        phase: after.phase,
+        failure: after.failure?.code,
+        step: after.failure?.step,
+        attempt: after.reconnectAttempt > 0 ? after.reconnectAttempt : null,
+      );
+    });
     _disposed = false;
     _networkOffline = false;
     _attempting = false;
@@ -173,6 +211,12 @@ class SessionController extends Notifier<SessionState> {
   /// Recovers system changes left by a previous process and loads diagnostics.
   Future<void> _bootstrap(NetworkEngine? engine) async {
     if (engine == null) return;
+    final login = !_loginHandled && ref.read(loginLaunchProvider);
+    _loginHandled = true;
+    final requested = login && ref.read(extrasProvider).autoConnect;
+    if (login && !requested) {
+      _log.record(RuntimeEvent.autoConnect, Outcome.disabled);
+    }
     RecoveryReport? report;
     EngineSnapshot? snapshot;
     try {
@@ -186,6 +230,12 @@ class SessionController extends Notifier<SessionState> {
       debugPrint('云弦引擎自检失败：$error');
     }
     if (_disposed || _engine != engine) return;
+    if (report == null || report.hadJournal) {
+      _log.record(
+        RuntimeEvent.recovery,
+        report == null || report.hasPending ? Outcome.failed : Outcome.passed,
+      );
+    }
     var next = state.copyWith(engine: snapshot);
     if (report != null &&
         report.hadJournal &&
@@ -209,10 +259,55 @@ class SessionController extends Notifier<SessionState> {
       }
     }
     state = next;
+    if (!requested) return;
+    await ref.read(rulesProvider.notifier).ready;
+    if (_disposed || _engine != engine || _shuttingDown) return;
+    final rules = ref.read(rulesProvider);
+    if (_manualIntent ||
+        !ref.read(extrasProvider).autoConnect ||
+        state.phase != SessionPhase.idle ||
+        !canToggle ||
+        report == null ||
+        report.hasPending ||
+        rules.loadError != null ||
+        !rules.loaded) {
+      final reason = report == null || report.hasPending
+          ? FailureCode.recoveryFailed
+          : rules.loadError != null
+          ? FailureCode.configInvalid
+          : null;
+      _log.record(RuntimeEvent.autoConnect, Outcome.skipped, failure: reason);
+      if (reason != null &&
+          !_manualIntent &&
+          state.phase == SessionPhase.idle) {
+        state = state.copyWith(
+          phase: SessionPhase.failed,
+          error: reason == FailureCode.configInvalid
+              ? '自动连接已暂停，请检查分流规则。'
+              : '自动连接已暂停，请检查系统设置恢复状态。',
+        );
+      }
+      return;
+    }
+    _sessionId++;
+    _log.record(
+      RuntimeEvent.autoConnect,
+      _networkOffline ? Outcome.waiting : Outcome.started,
+    );
+    if (_networkOffline) {
+      _waitingForLoginNetwork = true;
+      state = state.copyWith(
+        phase: SessionPhase.reconnecting,
+        error: '正在等待网络，恢复后自动连接。',
+      );
+      return;
+    }
+    await _activate();
   }
 
   void toggle() {
     if (!canToggle) return;
+    _manualIntent = true;
     final engine = _engine;
     if (engine == null) return;
     switch (state.phase) {
@@ -245,6 +340,8 @@ class SessionController extends Notifier<SessionState> {
 
   /// Stops the session asynchronously. Safe to call repeatedly.
   Future<void> stop() {
+    _waitingForLoginNetwork = false;
+    _manualIntent = true;
     _cancelRetryTimer();
     final cleanup = _cleanup;
     if (cleanup != null) {
@@ -265,6 +362,7 @@ class SessionController extends Notifier<SessionState> {
     final prober = ref.read(serverProberProvider);
     await Future.wait([stop(), if (prober != null) prober.shutdown()]);
     await ref.read(usageProvider.notifier).shutdown();
+    await _log.flush();
   }
 
   Future<void> _trackCleanup(Future<void> Function() cleanup) {
@@ -468,6 +566,7 @@ class SessionController extends Notifier<SessionState> {
       mode: mode,
     );
     if (identical(selection, state)) return;
+    _manualIntent = true;
     state = selection;
     if (state.phase == SessionPhase.stopping) return;
     if (!state.hasIntake) {
@@ -490,7 +589,10 @@ class SessionController extends Notifier<SessionState> {
   void setAutoReconnect(bool value) {
     if (state.autoReconnect == value) return;
     state = state.copyWith(autoReconnect: value);
-    if (!value && state.phase == SessionPhase.reconnecting && !_disconnecting) {
+    if (!value &&
+        state.phase == SessionPhase.reconnecting &&
+        !_disconnecting &&
+        !_waitingForLoginNetwork) {
       _cancelRetryTimer();
       _revision++;
       final engine = _engine;
@@ -787,6 +889,13 @@ class SessionController extends Notifier<SessionState> {
 
   void _onSystemSignal(SystemSignal signal) {
     if (_disposed || _shuttingDown) return;
+    _networkVersion++;
+    _log.record(
+      RuntimeEvent.network,
+      Outcome.started,
+      signal: signal.kind,
+      phase: state.phase,
+    );
     switch (signal.kind) {
       case SystemSignalKind.offline:
         _networkOffline = true;
@@ -811,6 +920,12 @@ class SessionController extends Notifier<SessionState> {
         }
       case SystemSignalKind.online:
         _networkOffline = false;
+        if (_waitingForLoginNetwork) {
+          _waitingForLoginNetwork = false;
+          _log.record(RuntimeEvent.autoConnect, Outcome.started);
+          unawaited(_activate());
+          return;
+        }
         if (state.phase == SessionPhase.reconnecting && !_attempting) {
           _cancelRetryTimer();
           unawaited(_activate(isRetry: true));
@@ -845,6 +960,7 @@ class SessionController extends Notifier<SessionState> {
     try {
       final latency = await engine.probeExit();
       if (_disposed || revision != _revision || !state.running) return;
+      _log.record(RuntimeEvent.exitProbe, Outcome.passed);
       if (latency != null) {
         state = state.copyWith(latencyMs: latency);
         final activeServer = _activeServerId;
@@ -857,6 +973,12 @@ class SessionController extends Notifier<SessionState> {
     } on EngineFailure catch (failure) {
       if (_disposed || revision != _revision || !state.running) return;
       if (failure.code == FailureCode.cancelled) return;
+      _log.record(
+        RuntimeEvent.exitProbe,
+        Outcome.failed,
+        failure: failure.code,
+        step: failure.step,
+      );
       await _disconnectLost(failure);
     } catch (error) {
       if (_disposed || revision != _revision || !state.running) return;

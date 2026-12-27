@@ -66,6 +66,7 @@ class SystemMonitor {
       if (knownOnline == null) {
         _online = sample.online;
         _fingerprint = sample.fingerprint;
+        if (!sample.online) _emit(SystemSignalKind.offline, now);
         return;
       }
       if (knownOnline != sample.online) {

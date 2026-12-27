@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../application/extra_preferences.dart';
 import '../../application/session_controller.dart';
 import '../../application/usage_controller.dart';
 import '../../infrastructure/mihomo/geo_updater.dart';
 import '../../infrastructure/platform/auto_start.dart';
 import '../../infrastructure/windows/windows_network_engine.dart';
 import '../../widgets/controls.dart';
+import '../usage/quota_widgets.dart';
+import 'network_dialog.dart';
 import 'server_settings_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -36,6 +39,20 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _autoStart = false;
+  bool _savingConnect = false;
+
+  Future<void> _setAutoConnect(bool enabled) async {
+    setState(() => _savingConnect = true);
+    final saved = await ref
+        .read(extrasProvider.notifier)
+        .setAutoConnect(enabled);
+    if (!mounted) return;
+    setState(() => _savingConnect = false);
+    if (!saved) _notice('无法保存开机自动连接设置，请检查本机设置权限。');
+    if (saved && !enabled) {
+      ref.read(sessionProvider.notifier).cancelPendingLogin();
+    }
+  }
 
   @override
   void initState() {
@@ -63,6 +80,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     try {
       final ok = registration.setEnabled(value);
       if (!ok) throw StateError('开机启动项写入后未生效');
+      if (!value) ref.read(sessionProvider.notifier).cancelPendingLogin();
       if (mounted) setState(() => _autoStart = value);
     } catch (error) {
       debugPrint('云弦更新开机启动项失败：$error');
@@ -78,6 +96,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(sessionProvider);
+    final autoConnect = ref.watch(extrasProvider).autoConnect;
     final networkEngine = ref.watch(networkEngineProvider);
     final engine = state.engine;
     final recovery = state.recovery;
@@ -101,6 +120,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ? '登录 Windows 后启动并最小化到托盘'
               : (ref.read(autoStartRegistrationProvider) == null
                     ? '当前环境无法写入开机启动项'
+                    : autoConnect
+                    ? '登录 Windows 后启动并最小化到托盘'
                     : '登录 Windows 后启动并最小化到托盘，不自动连接'),
           control: LabeledSwitch(
             '开机时启动',
@@ -110,6 +131,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 : null,
           ),
         ),
+        if (!widget.demo)
+          ControlRow(
+            label: '开机自动连接',
+            description: _autoStart
+                ? '仅登录自启时使用系统代理和默认分流，手动打开不连接'
+                : '开启“开机时启动”后生效',
+            control: LabeledSwitch(
+              '开机自动连接',
+              autoConnect,
+              !_savingConnect && (_autoStart || autoConnect)
+                  ? _setAutoConnect
+                  : null,
+            ),
+          ),
         ControlRow(
           label: '自动重连',
           description: widget.demo
@@ -130,6 +165,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: _changeRetention,
           ),
         ),
+        if (!widget.demo) const QuotaSetting(),
         if (!widget.demo)
           ControlRow(
             label: '本机引擎',
@@ -144,6 +180,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   : '不可用',
             ),
           ),
+        if (!widget.demo) ...[
+          ControlRow(
+            label: '外网 IP',
+            description: state.running
+                ? '查看当前分流下访问 Cloudflare 的 IP 和国家或地区'
+                : '通过本机直连 Cloudflare 查询 IP 和国家或地区',
+            control: TextButton(
+              onPressed: () => showNetworkChecks(context, full: false),
+              child: const Text('检测外网 IP'),
+            ),
+          ),
+          ControlRow(
+            label: '网络诊断',
+            description: '检查内核、区域数据、系统 DNS、代理入口和服务器，并查询外网 IP',
+            control: TextButton(
+              onPressed: () => showNetworkChecks(context, full: true),
+              child: const Text('一键诊断'),
+            ),
+          ),
+          ControlRow(
+            label: '运行日志',
+            description: '在本机记录自启、连接、切网、诊断和额度提醒事件',
+            control: TextButton(
+              onPressed: () => showEventLog(context, ref),
+              child: const Text('查看日志'),
+            ),
+          ),
+        ],
         if (!widget.demo && recovery != null && recovery.hadJournal)
           ControlRow(
             label: '系统设置恢复',

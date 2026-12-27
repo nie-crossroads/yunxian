@@ -186,6 +186,23 @@ class UsageLedger {
   int retentionDays;
   String? activeStreamId;
 
+  // A 30-day history may expire the first day of a 31-day month.
+  // Carry only the count, never an expired day's application records.
+  bool trackQuota = false;
+  String? _carryMonth;
+  int _carryBytes = 0;
+
+  int quotaBytes({DateTime? now}) {
+    final month = todayKey(now).substring(0, 7);
+    return monthTotals(now: now).totalBytes +
+        (month == _carryMonth ? _carryBytes : 0);
+  }
+
+  void resetCarry() {
+    _carryMonth = null;
+    _carryBytes = 0;
+  }
+
   static const int maxTrackedStreams = 48;
 
   /// Starts a new kernel sample stream. Samples from older streams are ignored.
@@ -429,11 +446,17 @@ class UsageLedger {
     final removed = previewPurge(keepDays, now: now);
     retentionDays = keepDays;
     if (keepDays <= 0) {
-      days.clear();
+      clear();
       return removed;
     }
+    final month = todayKey(now).substring(0, 7);
+    if (!trackQuota || _carryMonth != month) resetCarry();
     for (final key in removed) {
-      days.remove(key);
+      final day = days.remove(key);
+      if (trackQuota && key.startsWith('$month-') && day != null) {
+        _carryMonth = month;
+        _carryBytes += day.totalBytes;
+      }
     }
     return removed;
   }
@@ -443,6 +466,7 @@ class UsageLedger {
   }
 
   void clear() {
+    resetCarry();
     days.clear();
   }
 
@@ -549,6 +573,8 @@ class UsageLedger {
     'days': {
       for (final key in days.keys.toList()..sort()) key: days[key]!.toJson(),
     },
+    if (trackQuota && _carryMonth != null)
+      'quotaCarry': {'month': _carryMonth, 'bytes': _carryBytes},
     'streams': _streams,
   };
 
@@ -584,12 +610,19 @@ class UsageLedger {
         streams['${entry.key}'] = (entry.value as num?)?.toInt() ?? 0;
       }
     }
-    return UsageLedger(
+    final ledger = UsageLedger(
       retentionDays: retentionDays,
       days: days,
       streams: streams,
       offsetOf: offsetOf,
     );
+    final carry = decoded['quotaCarry'];
+    if (carry is Map && carry['month'] is String && carry['bytes'] is int) {
+      ledger._carryMonth = carry['month'] as String;
+      ledger._carryBytes = math.max(0, carry['bytes'] as int);
+      ledger.trackQuota = true;
+    }
+    return ledger;
   }
 }
 

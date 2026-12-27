@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../application/monthly_quota.dart';
 import '../application/server_coordinator.dart';
 import '../application/session_controller.dart';
 import '../application/usage_controller.dart';
@@ -18,7 +19,9 @@ import '../domain/session.dart';
 import '../features/overview/overview.dart';
 import '../features/rules/rules_page.dart';
 import '../features/settings/settings_page.dart';
+import '../features/usage/quota_widgets.dart';
 import '../features/usage/usage_page.dart';
+import '../infrastructure/storage/event_log.dart';
 import 'appearance.dart';
 import 'desktop.dart';
 
@@ -168,7 +171,11 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
     final desktop = _desktop;
     if (desktop != null) {
       unawaited(
-        desktop.render(state, ref.read(sessionProvider.notifier).canToggle),
+        desktop.render(
+          state,
+          ref.read(sessionProvider.notifier).canToggle,
+          quotaThreshold: ref.read(monthlyQuotaProvider)?.threshold ?? 0,
+        ),
       );
     }
   }
@@ -183,6 +190,24 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    final alert = ref.watch(
+      monthlyQuotaProvider.select(
+        (quota) => quota == null || quota.threshold == 0
+            ? null
+            : (quota.month, quota.limitGB, quota.threshold),
+      ),
+    );
+    ref.listen(monthlyQuotaProvider.select((quota) => quota?.threshold ?? 0), (
+      _,
+      level,
+    ) {
+      if (level > 0) {
+        ref
+            .read(eventLogProvider)
+            .record(RuntimeEvent.quota, Outcome.passed, threshold: level);
+      }
+      _updateTray(ref.read(sessionProvider));
+    });
     ref.listen(sessionProvider, (_, state) => _updateTray(state));
     ref.listen(
       serverCoordinatorProvider.select((pool) => pool.busy),
@@ -203,6 +228,12 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _header(context, inset, compactHeader),
+                if (alert != null && !widget.demo)
+                  QuotaBanner(
+                    key: ValueKey(alert),
+                    threshold: alert.$3,
+                    onDetails: () => setState(() => _page = 1),
+                  ),
                 Expanded(
                   child: Stack(
                     fit: StackFit.expand,

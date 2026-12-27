@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/desktop.dart';
 import 'app/yunxian_app.dart';
+import 'application/extra_preferences.dart';
 import 'application/rules_controller.dart';
 import 'application/server_coordinator.dart';
 import 'application/server_ports.dart';
@@ -22,6 +23,7 @@ import 'infrastructure/platform/auto_start.dart';
 import 'infrastructure/platform/single_instance.dart';
 import 'infrastructure/platform/system_monitor.dart';
 import 'infrastructure/platform/windows_registry.dart';
+import 'infrastructure/storage/event_log.dart';
 import 'infrastructure/storage/rule_repository.dart';
 import 'infrastructure/storage/usage_store.dart';
 import 'infrastructure/windows/windows_network_engine.dart';
@@ -97,15 +99,27 @@ Future<void> main(List<String> args) async {
       keyStore: engine.keyStore,
     );
   }
-  var signals = const Stream<SystemSignal>.empty();
-  if (!demo && Platform.isWindows) {
-    final monitor = SystemMonitor();
-    monitor.start();
-    signals = monitor.signals;
+  final log = EventLog(
+    !demo && paths != null ? File('${paths.logsDir.path}/events.log') : null,
+  );
+  var loginLaunch = false;
+  if (autoStartLaunch && !demo) {
+    try {
+      loginLaunch = autoStart?.isEnabled == true;
+    } catch (_) {
+      log.record(RuntimeEvent.login, Outcome.failed);
+    }
+    log.record(
+      RuntimeEvent.login,
+      loginLaunch ? Outcome.started : Outcome.skipped,
+    );
   }
   runApp(
     ProviderScope(
       overrides: [
+        eventLogProvider.overrideWithValue(log),
+        loginLaunchProvider.overrideWithValue(loginLaunch),
+        if (!demo) preferencesProvider.overrideWithValue(preferences),
         initialAutoReconnectProvider.overrideWithValue(autoReconnect),
         initialRetentionProvider.overrideWithValue(retention),
         initialServerSelectionProvider.overrideWithValue(serverSelection),
@@ -118,7 +132,13 @@ Future<void> main(List<String> args) async {
         autoStartRegistrationProvider.overrideWithValue(autoStart),
         serverCatalogProvider.overrideWithValue(serverCatalog),
         serverProberProvider.overrideWithValue(serverProber),
-        systemSignalStreamProvider.overrideWithValue(signals),
+        if (!demo && Platform.isWindows)
+          systemSignalStreamProvider.overrideWith((ref) {
+            final monitor = SystemMonitor();
+            ref.onDispose(monitor.dispose);
+            monitor.start();
+            return monitor.signals;
+          }),
         if (engine != null) networkEngineProvider.overrideWithValue(engine),
         if (!demo && paths != null) ...[
           ruleRepositoryProvider.overrideWithValue(

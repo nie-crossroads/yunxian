@@ -14,6 +14,7 @@ class UsageStore {
 
   Future<UsageLedger> load({
     int retentionDays = 30,
+    bool trackQuota = false,
     Duration Function(DateTime utc)? offsetOf,
   }) async {
     UsageLedger? ledger;
@@ -33,10 +34,12 @@ class UsageStore {
       }
     }
     ledger ??= UsageLedger(retentionDays: retentionDays, offsetOf: offsetOf);
+    final dropCarry = ledger.trackQuota && !trackQuota;
+    ledger.trackQuota = trackQuota;
     final removed = ledger.setRetentionDays(retentionDays);
     if (retentionDays == 0) {
       await clearAll();
-    } else if (removed.isNotEmpty) {
+    } else if (removed.isNotEmpty || dropCarry) {
       await save(ledger, replaceBackup: true);
     } else if (await _backup.exists()) {
       final backup = await _readBackup(retentionDays, offsetOf);
