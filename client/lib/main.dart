@@ -37,9 +37,9 @@ SingleInstanceLock? _instanceLock;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  // The Android preview has no access to desktop credentials or services.
+  // Android manages its own VPN service and device key.
   if (Platform.isAndroid) {
-    runApp(const MobileApp());
+    runApp(const MobileApp(demo: bool.fromEnvironment('YUNXIAN_DEMO')));
     return;
   }
   final demo = args.contains('--demo');

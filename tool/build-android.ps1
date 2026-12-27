@@ -1,4 +1,4 @@
-# Build the Android UI demo on Windows. Release uses the local debug certificate.
+# Build the Android client on Windows. Release uses the local debug certificate.
 [CmdletBinding()]
 param(
     [ValidateSet('debug', 'release')]
@@ -34,12 +34,20 @@ try {
     if (!$env:PUB_HOSTED_URL) { $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn' }
     if (!$env:FLUTTER_STORAGE_BASE_URL) { $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn' }
 
-    # Keep the Android demo version independent of the Windows release in pubspec.yaml.
-    $options = @("--$Mode", '--target-platform=android-arm64', '--build-name=0.7.1', '--build-number=1')
+    # Keep the Android version independent of the Windows release in pubspec.yaml.
+    $options = @("--$Mode", '--target-platform=android-arm64', '--build-name=0.7.2', '--build-number=2')
     if ($NoPub) { $options += '--no-pub' }
     if ($VerbosePreference -eq 'Continue') { $options += '--verbose' }
     & $flutter build apk @options
     if ($LASTEXITCODE -ne 0) { throw "Android build failed (exit $LASTEXITCODE)." }
+
+    # Flutter escapes Windows backslashes but leaves drive colons unescaped for Android lint.
+    $properties = Join-Path $root 'client\android\local.properties'
+    if (Test-Path -LiteralPath $properties) {
+        $content = [IO.File]::ReadAllText($properties)
+        $escaped = $content -creplace '(?m)^((?:sdk\.dir|flutter\.sdk)=[a-zA-Z]):', '$1\:'
+        if ($escaped -cne $content) { [IO.File]::WriteAllText($properties, $escaped) }
+    }
 } finally {
     foreach ($name in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')

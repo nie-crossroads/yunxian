@@ -4,12 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../domain/session.dart';
+import 'overview_session.dart';
 import 'rules.dart';
 
 typedef DemoServer = ({String name, String country, int delay, String ip});
 
 /// Stage 7.1 only. No platform services, credentials, or persistent state.
-class DemoSession extends ChangeNotifier {
+class DemoSession extends OverviewSession {
   DemoSession() {
     _server = servers.first;
     rules.addListener(_modeChanged);
@@ -26,8 +27,11 @@ class DemoSession extends ChangeNotifier {
   RouteMode _lastMode = RouteMode.rule;
   bool get direct => rules.mode == RouteMode.direct;
   SessionPhase _phase = SessionPhase.running;
+  @override
   bool get idle => _phase == SessionPhase.idle;
+  @override
   bool get connected => _phase == SessionPhase.running;
+  @override
   String get status => connected
       ? (direct ? '直连中' : '已连接')
       : idle
@@ -37,13 +41,16 @@ class DemoSession extends ChangeNotifier {
   bool autoReconnect = true;
   final logs = ['已连接悉尼服务器', '已获得 VPN 授权'];
 
+  @override
   final seconds = ValueNotifier(5168);
   double _volume = 2360;
+  @override
   String get volume => _volume == 0
       ? '0 MB'
       : _volume < 1000
       ? '${_volume.toStringAsFixed(2)} MB'
       : '${(_volume / 1000).toStringAsFixed(2)} GB';
+  @override
   final download = <double>[
     7,
     7.9,
@@ -70,6 +77,7 @@ class DemoSession extends ChangeNotifier {
     13.5,
     12.68,
   ];
+  @override
   final upload = <double>[
     .45,
     .54,
@@ -113,6 +121,7 @@ class DemoSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  @override
   void setVisible(bool visible) {
     _visible = visible;
     _startSampling();
@@ -197,7 +206,6 @@ class DemoSession extends ChangeNotifier {
     _ticker?.cancel();
     _pending?.cancel();
     rules.dispose();
-    seconds.dispose();
     super.dispose();
   }
 }

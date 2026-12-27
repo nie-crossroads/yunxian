@@ -9,6 +9,7 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -19,8 +20,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // The ARM64 demo must not advertise plugin-only ABIs without a Flutter engine.
+        // The ARM64 build must not advertise plugin-only ABIs without a Flutter engine.
         if (project.findProperty("target-platform") == "android-arm64" &&
             project.findProperty("split-per-abi") != "true") {
             ndk.abiFilters.apply {
@@ -32,10 +34,18 @@ android {
 
     buildTypes {
         release {
-            // Stage 7.1 is a local UI demo only. Use a private signing key before distribution.
+            // Keep the local self-test upgrade path from 7.1. Do not distribute this signing key.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    implementation("com.wireguard.android:tunnel:1.0.20260102")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("junit:junit:4.13.2")
 }
 
 kotlin {

@@ -8,12 +8,16 @@ import 'package:material_ui/material_ui.dart';
 import 'components.dart';
 import 'demo_session.dart';
 import 'overview.dart';
+import 'overview_session.dart';
+import 'vpn_pages.dart';
+import 'vpn_session.dart';
 import 'rules.dart';
 import 'settings.dart';
 import 'traffic.dart';
 
 class MobileApp extends StatefulWidget {
-  const MobileApp({super.key});
+  const MobileApp({super.key, this.demo = false});
+  final bool demo;
 
   @override
   State<MobileApp> createState() => _MobileAppState();
@@ -34,7 +38,10 @@ class _MobileAppState extends State<MobileApp> {
       GlobalCupertinoLocalizations.delegate,
     ],
     theme: MobileColors(_dark).theme(),
-    home: _Shell(onTheme: () => setState(() => _dark = !_dark)),
+    home: _Shell(
+      demo: widget.demo,
+      onTheme: () => setState(() => _dark = !_dark),
+    ),
   );
 }
 
@@ -49,15 +56,18 @@ enum _Tab {
 }
 
 class _Shell extends StatefulWidget {
-  const _Shell({required this.onTheme});
+  const _Shell({required this.onTheme, required this.demo});
+  final bool demo;
   final VoidCallback onTheme;
   @override
   State<_Shell> createState() => _ShellState();
 }
 
 class _ShellState extends State<_Shell> {
-  final _session = DemoSession();
-  final _traffic = MobileTraffic();
+  late final OverviewSession _session = widget.demo
+      ? DemoSession()
+      : VpnSession();
+  late final _traffic = widget.demo ? MobileTraffic() : null;
   final _history = [_Tab.overview];
   _Tab get _tab => _history.last;
   late final AppLifecycleListener _lifecycle;
@@ -67,7 +77,7 @@ class _ShellState extends State<_Shell> {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onHide: () => _session.setVisible(false),
-      onShow: () => _session.setVisible(true),
+      onResume: () => _session.setVisible(true),
     );
   }
 
@@ -75,7 +85,7 @@ class _ShellState extends State<_Shell> {
   void dispose() {
     _lifecycle.dispose();
     _session.dispose();
-    _traffic.dispose();
+    _traffic?.dispose();
     super.dispose();
   }
 
@@ -136,7 +146,12 @@ class _ShellState extends State<_Shell> {
   }
 
   Widget _page(BuildContext context, Widget? child) {
-    final header = _Header(tab: _tab, onTheme: widget.onTheme);
+    final session = _session;
+    final header = _Header(
+      demo: widget.demo,
+      tab: _tab,
+      onTheme: widget.onTheme,
+    );
     if (_tab == _Tab.overview) {
       return OverviewPage(
         header: header,
@@ -145,7 +160,9 @@ class _ShellState extends State<_Shell> {
         onTraffic: () => _navigate(_Tab.traffic),
       );
     }
-    final pad = _tab == _Tab.settings ? 0.0 : pagePadding(context);
+    final pad = widget.demo && _tab == _Tab.settings
+        ? 0.0
+        : pagePadding(context);
     return Column(
       children: [
         SafeArea(bottom: false, child: header),
@@ -159,11 +176,21 @@ class _ShellState extends State<_Shell> {
               _tab == _Tab.settings ? 8 : 28,
             ),
             child: switch (_tab) {
-              _Tab.traffic => TrafficPage(traffic: _traffic),
-              _Tab.rules => RulesPage(rules: _session.rules),
+              _Tab.traffic when session is VpnSession => VpnTrafficPage(
+                session: session,
+              ),
+              _Tab.rules when session is VpnSession => VpnRoutesPage(
+                session: session,
+              ),
+              _Tab.settings when session is VpnSession => VpnSettingsPage(
+                session: session,
+                onTheme: widget.onTheme,
+              ),
+              _Tab.traffic => TrafficPage(traffic: _traffic!),
+              _Tab.rules => RulesPage(rules: (session as DemoSession).rules),
               _Tab.settings => SettingsPage(
-                session: _session,
-                traffic: _traffic,
+                session: session as DemoSession,
+                traffic: _traffic!,
                 onTheme: widget.onTheme,
               ),
               _Tab.overview => throw StateError(
@@ -178,7 +205,8 @@ class _ShellState extends State<_Shell> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.tab, required this.onTheme});
+  const _Header({required this.tab, required this.onTheme, required this.demo});
+  final bool demo;
   final _Tab tab;
   final VoidCallback onTheme;
   @override
@@ -195,7 +223,11 @@ class _Header extends StatelessWidget {
         children: [
           Expanded(
             child: hero
-                ? const Brand()
+                ? const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Brand(),
+                  )
                 : Text(
                     tab.title,
                     style: const TextStyle(
@@ -206,7 +238,7 @@ class _Header extends StatelessWidget {
                   ),
           ),
           Text(
-            '离线演示',
+            demo ? '离线演示' : 'WireGuard',
             style: TextStyle(fontSize: 12, color: color, letterSpacing: .3),
           ),
           IconButton(

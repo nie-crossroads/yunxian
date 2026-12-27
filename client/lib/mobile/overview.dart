@@ -6,6 +6,9 @@ import 'components.dart';
 import 'connection_sheets.dart';
 import 'demo_session.dart';
 import 'rules.dart';
+import 'overview_session.dart';
+import 'profile_sheets.dart';
+import 'vpn_session.dart';
 
 class OverviewPage extends StatelessWidget {
   const OverviewPage({
@@ -16,13 +19,14 @@ class OverviewPage extends StatelessWidget {
     required this.onRules,
   });
   final Widget header;
-  final DemoSession session;
+  final OverviewSession session;
   final VoidCallback onTraffic, onRules;
 
   @override
   Widget build(BuildContext context) {
     final c = MobileColors.of(context);
     final top = MediaQuery.paddingOf(context).top;
+    final model = session;
     return LayoutBuilder(
       builder: (context, bounds) {
         final h = bounds.maxHeight - top;
@@ -50,7 +54,9 @@ class OverviewPage extends StatelessWidget {
                 child: Column(
                   children: [
                     InkWell(
-                      onTap: () => showServers(context, session),
+                      onTap: () => model is VpnSession
+                          ? showProfileSheet(context, model)
+                          : showServers(context, model as DemoSession),
                       child: section(.20, _Server(session: session)),
                     ),
                     const Divider(),
@@ -61,10 +67,10 @@ class OverviewPage extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  '分流模式',
-                                  style: TextStyle(
+                                  model is VpnSession ? '接入范围' : '分流模式',
+                                  style: const TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -96,7 +102,10 @@ class OverviewPage extends StatelessWidget {
                             ],
                           ),
                           if (!small) const SizedBox(height: 4),
-                          ModePicker(rules: session.rules),
+                          if (model is VpnSession)
+                            _Scope(session: model)
+                          else
+                            ModePicker(rules: (model as DemoSession).rules),
                         ],
                       ),
                     ),
@@ -184,7 +193,7 @@ class _Landscape extends StatelessWidget {
     required this.top,
   });
   final Widget header;
-  final DemoSession session;
+  final OverviewSession session;
   final double height, top;
 
   String _elapsed(int total) => [
@@ -297,7 +306,7 @@ class _Landscape extends StatelessWidget {
 
 class _Power extends StatelessWidget {
   const _Power({required this.session, required this.size});
-  final DemoSession session;
+  final OverviewSession session;
   final double size;
   @override
   Widget build(BuildContext context) {
@@ -313,7 +322,20 @@ class _Power extends StatelessWidget {
       toggled: session.connected,
       child: GestureDetector(
         key: const ValueKey('power'),
-        onTap: () => pressPower(context, session),
+        onTap: () {
+          final model = session;
+          if (model is DemoSession) {
+            pressPower(context, model);
+          } else if (model is VpnSession) {
+            if (!model.idle) {
+              model.stop();
+            } else if (model.profile == null) {
+              showProfileSheet(context, model);
+            } else {
+              model.connect();
+            }
+          }
+        },
         behavior: HitTestBehavior.opaque,
         child: Stack(
           clipBehavior: Clip.none,
@@ -398,26 +420,85 @@ class _Power extends StatelessWidget {
   }
 }
 
+class _Scope extends StatelessWidget {
+  const _Scope({required this.session});
+  final VpnSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = MobileColors.of(context);
+    final profile = session.profile;
+    final all =
+        profile != null &&
+        (profile['allowedRoutes'] as String)
+            .split(',')
+            .map((r) => r.trim())
+            .contains('0.0.0.0/0');
+    final note =
+        session.error ??
+        (profile == null
+            ? '添加个人服务器后，请在服务器登记这台手机的公钥。'
+            : !session.authorized
+            ? '点按上方电源键连接，云弦会先检查系统 VPN 授权。'
+            : session.connected
+            ? '已完成 WireGuard 握手和隧道连通性验证。'
+            : '点按上方电源键，通过所选服务器连接。');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (profile != null)
+          Text(
+            all ? '全部 IPv4 流量' : '指定网段',
+            style: TextStyle(
+              color: c.jade,
+              fontWeight: FontWeight.w600,
+              fontSize: 15,
+            ),
+          ),
+        const SizedBox(height: 4),
+        Text(
+          note,
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.5,
+            color: session.error == null
+                ? c.soft
+                : Theme.of(context).colorScheme.error,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _Server extends StatelessWidget {
   const _Server({required this.session});
-  final DemoSession session;
+  final OverviewSession session;
 
   @override
   Widget build(BuildContext context) {
     final c = MobileColors.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 354;
-    final server = session.server;
+    final model = session;
+    final demo = model is DemoSession ? model : null;
+    final vpn = model is VpnSession ? model : null;
+    final direct = demo?.direct ?? false;
+    final server = demo?.server;
+    final latency = vpn?.latencyMs ?? server?.delay;
+    final profile = vpn?.profile;
     return Row(
       spacing: narrow ? 8 : 12,
       children: [
-        ServerIcon(direct: session.direct),
+        ServerIcon(direct: direct),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 3,
             children: [
               Text(
-                session.direct ? '直连模式' : server?.name ?? '添加个人服务器',
+                direct
+                    ? '直连模式'
+                    : server?.name ?? profile?['label'] as String? ?? '添加个人服务器',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -426,8 +507,10 @@ class _Server extends StatelessWidget {
                 ),
               ),
               Text(
-                session.direct
+                direct
                     ? '服务器未使用'
+                    : profile != null
+                    ? 'WireGuard · ${vpn!.authorized ? '已获系统授权' : '连接时检查授权'}'
                     : server == null
                     ? '尚未登记设备'
                     : '${server.country} · WireGuard',
@@ -438,13 +521,13 @@ class _Server extends StatelessWidget {
             ],
           ),
         ),
-        if (session.connected && !session.direct && server != null)
+        if (session.connected && !direct && latency != null)
           Row(
             spacing: 5,
             children: [
               const Glyph('signal', size: 16),
               Text(
-                '${server.delay} ms',
+                '$latency ms',
                 style: TextStyle(
                   fontSize: narrow ? 12 : 13.4,
                   fontWeight: FontWeight.w600,

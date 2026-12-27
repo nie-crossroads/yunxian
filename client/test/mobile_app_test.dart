@@ -17,7 +17,7 @@ Future<void> _start(
   tester.platformDispatcher.textScaleFactorTestValue = scale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  await tester.pumpWidget(const MobileApp());
+  await tester.pumpWidget(const MobileApp(demo: true));
   await tester.pumpAndSettle();
 }
 
