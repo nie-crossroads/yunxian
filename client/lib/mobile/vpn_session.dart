@@ -9,6 +9,7 @@ import '../domain/engine.dart';
 import '../domain/session.dart';
 import 'overview_session.dart';
 import 'profile_sheets.dart';
+import 'vpn_rules.dart';
 
 String vpnBytes(int bytes) {
   if (bytes == 0) return '0 MB';
@@ -32,6 +33,10 @@ class AndroidNetworkEngine extends NetworkEngine {
       code: FailureCode.exitUnreachable,
       step: FailureStep.verifyExit,
     ),
+    'rules' => const EngineFailure(
+      '无法加载分流规则，请检查应用和区域数据。',
+      code: FailureCode.configInvalid,
+    ),
     'profile' => const EngineFailure(
       '无法加载服务器资料，请检查地址、网络和本机密钥。',
       code: FailureCode.configInvalid,
@@ -40,10 +45,7 @@ class AndroidNetworkEngine extends NetworkEngine {
       '系统已断开 VPN，请重新检查授权。',
       code: FailureCode.permissionDenied,
     ),
-    'lost' => const EngineFailure(
-      'WireGuard 隧道已停止。',
-      code: FailureCode.networkLost,
-    ),
+    'lost' => const EngineFailure('VPN 连接已停止。', code: FailureCode.networkLost),
     'foreground' => const EngineFailure(
       '系统未允许启动 VPN 前台服务。',
       code: FailureCode.permissionDenied,
@@ -62,18 +64,18 @@ class AndroidNetworkEngine extends NetworkEngine {
   Future<void> activate(SessionPlan plan) async {
     if (!plan.tun ||
         plan.proxy ||
-        plan.mode != RouteMode.global ||
-        plan.serverId == null) {
+        (plan.needsServer && plan.serverId == null)) {
       throw failure('profile');
     }
     final revision = ++_revision;
     try {
-      await channel.invokeMethod<void>('connect', plan.serverId);
+      await channel.invokeMethod<void>('connect', plan.serverId ?? '');
       final elapsed = Stopwatch()..start();
       while (revision == _revision) {
         final state = await snapshot();
         if (revision != _revision) break;
-        if (state['phase'] == 'connected' && state['id'] == plan.serverId) {
+        if (state['phase'] == 'connected' &&
+            state['id'] == (plan.serverId ?? '')) {
           return;
         }
         if (state['phase'] == 'idle') {
@@ -100,7 +102,8 @@ class AndroidNetworkEngine extends NetworkEngine {
   }
 }
 
-class VpnSession extends OverviewSession implements MobileProfiles {
+class VpnSession extends OverviewSession
+    implements MobileProfiles, VpnRuleHost {
   VpnSession() {
     unawaited(_load());
     setVisible(true);
@@ -114,6 +117,8 @@ class VpnSession extends OverviewSession implements MobileProfiles {
   bool _busy = false;
   bool _refreshing = false;
   bool _ready = false;
+  bool _hasSnapshot = false;
+  String? _snapshotIssue;
   String _phase = 'idle';
   String? _operation;
   String? _issue;
@@ -123,8 +128,13 @@ class VpnSession extends OverviewSession implements MobileProfiles {
   String devicePublicKey = '';
   @override
   List<Map<String, dynamic>> profiles = const [];
+  // Loading the encrypted catalog and reattaching to an existing VPN can
+  // finish in either order. An active service owns the live selection.
+  String? _savedId, _activeId;
+  VpnRules _savedRules = const VpnRules();
+  RouteMode? _activeMode;
   @override
-  String? selectedId;
+  String? get selectedId => _activeId ?? _savedId;
   Map<String, dynamic>? get profile =>
       profiles.where((p) => p['id'] == selectedId).firstOrNull;
   bool? _authorized;
@@ -135,6 +145,53 @@ class VpnSession extends OverviewSession implements MobileProfiles {
     null => '检查授权',
   };
   bool notifications = false;
+  @override
+  VpnRules get rules => _savedRules.withMode(_activeMode ?? _savedRules.mode);
+  List<int> hits = const [];
+  bool get direct => rules.mode == RouteMode.direct;
+  bool get ready => _ready;
+  bool get busy => _busy || !_hasSnapshot;
+  bool get canStop =>
+      !busy && !idle && _phase != 'stopping' && _operation != '正在断开';
+  String? get ruleNotice => busy
+      ? (_busy && _ready ? '正在保存设置…' : '正在读取设置…')
+      : !_ready
+      ? '无法读取分流规则，请重新加载。'
+      : null;
+  @override
+  bool get canEditRules => idle && !busy && _ready;
+
+  @override
+  Future<void> saveRules(VpnRules value) async {
+    if (busy) throw const FormatException('设置正在更新，请稍后重试。');
+    if (!canEditRules) throw const FormatException('请先断开连接，再修改分流规则。');
+    _busy = true;
+    _changed();
+    try {
+      final saved = await _channel.invokeMapMethod<String, dynamic>(
+        'saveRules',
+        value.toMap(),
+      );
+      _savedRules = VpnRules.fromMap(saved!);
+      _issue = _nativeIssue = null;
+    } on PlatformException catch (e) {
+      throw FormatException(e.message ?? '无法保存分流规则。');
+    } finally {
+      _busy = false;
+      _changed();
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listApps() async {
+    try {
+      final apps = await _channel.invokeListMethod<Map>('listApps');
+      return [for (final app in apps!) Map<String, dynamic>.from(app)];
+    } on PlatformException catch (e) {
+      throw FormatException(e.message ?? '无法读取可用应用。');
+    }
+  }
+
   int rx = 0, tx = 0;
   int? latencyMs;
   DateTime? handshake;
@@ -147,19 +204,19 @@ class VpnSession extends OverviewSession implements MobileProfiles {
   final upload = List<double>.filled(24, 0, growable: true);
 
   @override
-  bool get idle => _phase == 'idle' && _operation == null && !_busy;
+  bool get idle => _phase == 'idle' && _operation == null;
   @override
   bool get connected => _phase == 'connected' && _operation == null;
   @override
   String get status =>
       _operation ??
       switch (_phase) {
-        'connected' => '已连接',
+        'connected' => direct ? '直连中' : '已连接',
         'connecting' => '正在连接',
         'stopping' => '正在断开',
-        _ => '未连接',
+        _ => busy ? (_busy && _ready ? '正在保存' : '正在读取') : '未连接',
       };
-  String? get error => _issue ?? _nativeIssue;
+  String? get error => _snapshotIssue ?? _issue ?? _nativeIssue;
   @override
   String get volume => vpnBytes(rx + tx);
 
@@ -173,12 +230,20 @@ class VpnSession extends OverviewSession implements MobileProfiles {
     if (!visible) return;
     unawaited(refresh());
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_phase != 'idle') unawaited(refresh());
+      if (_phase != 'idle' || !_hasSnapshot) unawaited(refresh());
     });
   }
 
   void _apply(Map<String, dynamic> state) {
+    _hasSnapshot = true;
+    _snapshotIssue = null;
     _phase = state['phase'] as String;
+    final active = _phase != 'idle';
+    final id = state['id'] as String?;
+    _activeId = active && id != null && id.isNotEmpty ? id : null;
+    _activeMode = active
+        ? RouteMode.values.where((m) => m.name == state['mode']).firstOrNull
+        : null;
     _authorized = state['authorized'] as bool?;
     notifications = state['notifications'] == true;
     final failure = state['failure'] as String?;
@@ -186,6 +251,7 @@ class VpnSession extends OverviewSession implements MobileProfiles {
         ? null
         : AndroidNetworkEngine.failure(failure).message;
     final live = _phase == 'connected';
+    hits = live ? List<int>.from(state['hits'] as List? ?? const []) : const [];
     final ms = live ? state['elapsedMs'] as int : 0;
     final last = _previousMs;
     final nextRx = live ? state['rx'] as int : 0;
@@ -207,9 +273,9 @@ class VpnSession extends OverviewSession implements MobileProfiles {
     rx = nextRx;
     tx = nextTx;
     seconds.value = ms ~/ 1000;
-    latencyMs = live ? state['latencyMs'] as int? : null;
+    latencyMs = live && !direct ? state['latencyMs'] as int? : null;
     final stamp = state['handshake'] as int?;
-    handshake = live && stamp != null && stamp > 0
+    handshake = live && !direct && stamp != null && stamp > 0
         ? DateTime.fromMillisecondsSinceEpoch(stamp)
         : null;
   }
@@ -222,7 +288,7 @@ class VpnSession extends OverviewSession implements MobileProfiles {
       final state = await _engine.snapshot();
       if (!_disposed && epoch == _epoch) _apply(state);
     } on PlatformException {
-      _issue = '无法读取系统 VPN 状态，请稍后重试。';
+      if (epoch == _epoch) _snapshotIssue = '无法读取系统 VPN 状态，请稍后重试。';
     } finally {
       _refreshing = false;
       if (epoch != _epoch && _operation == null) unawaited(refresh());
@@ -239,18 +305,29 @@ class VpnSession extends OverviewSession implements MobileProfiles {
     }
   }
 
+  Future<void> retryCatalog() async {
+    if (!_disposed && !_ready && !busy) await _load();
+  }
+
   Future<void> _catalog(String method, [Object? arguments]) async {
-    if (_busy || (method != 'catalog' && !idle)) {
+    if (_busy || (method != 'catalog' && !_hasSnapshot)) {
+      throw const FormatException('设置正在更新，请稍后重试。');
+    }
+    if (method != 'catalog' && !idle) {
       throw const FormatException('请先断开连接，再修改服务器资料。');
     }
     _busy = true;
+    _changed();
     try {
       final data = (await _channel.invokeMapMethod<String, dynamic>(
         method,
         arguments,
       ))!;
+      if (data['rules'] case final Map dataRules) {
+        _savedRules = VpnRules.fromMap(dataRules);
+      }
       devicePublicKey = data['devicePublicKey'] as String;
-      selectedId = data['selectedId'] as String?;
+      _savedId = data['selectedId'] as String?;
       profiles = [
         for (final p in data['profiles'] as List)
           Map<String, dynamic>.from(p as Map),
@@ -289,10 +366,11 @@ class VpnSession extends OverviewSession implements MobileProfiles {
   Future<String> publicIp() async {
     try {
       if (connected &&
-          profile != null &&
-          (profile!['allowedRoutes'] as String)
-              .split(',')
-              .contains('0.0.0.0/0')) {
+          (direct ||
+              (profile != null &&
+                  (profile!['allowedRoutes'] as String)
+                      .split(',')
+                      .contains('0.0.0.0/0')))) {
         return (await _channel.invokeMethod<String>('publicIp'))!;
       }
     } on PlatformException {
@@ -305,12 +383,12 @@ class VpnSession extends OverviewSession implements MobileProfiles {
   Future<void> connect() => _start(connect: true);
 
   Future<void> _start({required bool connect}) async {
-    if (!idle || _disposed) return;
+    if (!idle || busy || _disposed) return;
     if (!_ready) {
       await _load();
-      if (!_ready || _disposed || !idle) return;
+      if (!_ready || _disposed || !idle || busy) return;
     }
-    if (connect && profile == null) return;
+    if (connect && !direct && profile == null) return;
     final epoch = ++_epoch;
     _issue = _nativeIssue = null;
     _operation = authorized ? '正在连接' : '等待授权';
@@ -328,11 +406,12 @@ class VpnSession extends OverviewSession implements MobileProfiles {
           SessionPlan(
             sessionId: epoch,
             revision: 1,
-            mode: RouteMode.global,
+            mode: rules.mode,
             tun: true,
             proxy: false,
-            lan: false,
-            serverId: selectedId,
+            lan: rules.effectiveLan,
+            serverId: direct ? null : selectedId,
+            rulesVersion: rules.version,
           ),
         );
       }
@@ -352,7 +431,7 @@ class VpnSession extends OverviewSession implements MobileProfiles {
   }
 
   Future<void> stop() async {
-    if (_disposed || _operation == '正在断开') return;
+    if (_disposed || !canStop) return;
     final epoch = ++_epoch;
     _operation = '正在断开';
     _issue = null;

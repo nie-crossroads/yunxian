@@ -149,6 +149,7 @@ class _ShellState extends State<_Shell> {
     final session = _session;
     final header = _Header(
       demo: widget.demo,
+      direct: session is VpnSession && session.direct,
       tab: _tab,
       onTheme: widget.onTheme,
     );
@@ -205,8 +206,13 @@ class _ShellState extends State<_Shell> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.tab, required this.onTheme, required this.demo});
-  final bool demo;
+  const _Header({
+    required this.tab,
+    required this.onTheme,
+    required this.demo,
+    required this.direct,
+  });
+  final bool demo, direct;
   final _Tab tab;
   final VoidCallback onTheme;
   @override
@@ -238,7 +244,11 @@ class _Header extends StatelessWidget {
                   ),
           ),
           Text(
-            demo ? '离线演示' : 'WireGuard',
+            demo
+                ? '离线演示'
+                : direct
+                ? '本机直连'
+                : 'WireGuard',
             style: TextStyle(fontSize: 12, color: color, letterSpacing: .3),
           ),
           IconButton(

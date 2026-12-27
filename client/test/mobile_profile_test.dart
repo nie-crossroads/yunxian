@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yunxian/mobile/components.dart';
+import 'package:yunxian/mobile/overview.dart';
 import 'package:yunxian/mobile/profile_sheets.dart';
 import 'package:yunxian/mobile/vpn_pages.dart';
 import 'package:yunxian/mobile/vpn_session.dart';
@@ -114,6 +115,8 @@ Future<void> _type(WidgetTester tester, String field, String text) async {
 class _Android {
   final calls = <String>[];
   final profile = _profile('个人服务器');
+  bool empty = false;
+  Map<String, dynamic>? rules;
   final snapshot = <String, dynamic>{
     'phase': 'idle',
     'authorized': false,
@@ -133,14 +136,26 @@ class _Android {
       case 'save':
         return {
           'devicePublicKey': _publicKey(1),
-          'profiles': [profile],
-          'selectedId': profile['id'],
+          'profiles': [if (!empty) profile],
+          'selectedId': empty ? null : profile['id'],
+          if (rules != null) 'rules': rules,
         };
       case 'snapshot':
         return snapshot;
       case 'authorize':
         snapshot['authorized'] = true;
         return true;
+      case 'saveRules':
+        final data = Map<String, dynamic>.from(call.arguments as Map);
+        rules = {...data, 'version': (data['version'] as int) + 1};
+        return rules;
+      case 'connect':
+        expect(call.arguments, '');
+        snapshot.addAll({'phase': 'connected', 'id': call.arguments});
+        return null;
+      case 'disconnect':
+        snapshot.addAll({'phase': 'idle', 'id': null});
+        return null;
       case 'notificationSettings':
         snapshot['notifications'] = true;
         return null;
@@ -189,6 +204,45 @@ class _Android {
 }
 
 void main() {
+  testWidgets('概览选择直连后无需服务器即可启动，规则页同步模式并锁定编辑', (tester) async {
+    final android = _Android()
+      ..empty = true
+      ..prepare(tester);
+    final session = android.session;
+    await android.show(
+      tester,
+      () => SizedBox(
+        height: 620,
+        child: OverviewPage(
+          header: const SizedBox(height: 60),
+          session: session,
+          onTraffic: () {},
+          onRules: () {},
+        ),
+      ),
+    );
+    await _tap(tester, '直连');
+    expect(find.text('直连模式'), findsOneWidget);
+    expect(android.rules?['mode'], 'direct');
+    await tester.tap(find.byKey(const ValueKey('power')));
+    await tester.pumpAndSettle();
+    expect(find.text('直连中'), findsOneWidget);
+    expect(find.text('添加服务器'), findsNothing);
+    expect(
+      android.calls,
+      containsAllInOrder(['saveRules', 'authorize', 'connect']),
+    );
+    await android.show(tester, () => VpnRoutesPage(session: session));
+    expect(find.text('直连模式下始终开启'), findsOneWidget);
+    expect(find.textContaining('请先断开连接'), findsOneWidget);
+    expect(find.text('规则版本 v1'), findsOneWidget);
+    await session.stop();
+    await tester.pumpAndSettle();
+    await _tap(tester, '默认');
+    expect(session.direct, isFalse);
+    expect(android.rules?['version'], 2);
+  });
+
   testWidgets('正式设置页申请授权，已授权后进入系统设置并可管理连接通知', (tester) async {
     final android = _Android()..prepare(tester);
     await android.show(tester, android.settings);
@@ -209,7 +263,7 @@ void main() {
     expect(find.text(_publicKey(1)), findsOneWidget);
   });
 
-  testWidgets('外网 IP 仅允许已连接的 IPv4 默认路由，手动发起并在断开时清除结果', (tester) async {
+  testWidgets('服务器模式查询外网 IP 需要 IPv4 默认路由，手动发起并在断开时清除结果', (tester) async {
     final android = _Android()..prepare(tester);
     final session = android.session;
     await android.show(tester, android.settings);
@@ -242,6 +296,7 @@ void main() {
   testWidgets('正式流量和路由页展示当前会话、握手、实际地址与 DNS，不载入历史样本', (tester) async {
     final android = _Android();
     android.snapshot['phase'] = 'connected';
+    android.snapshot['hits'] = [1, 0, 4, 0, 0, 7, 0, 0, 0, 0, 3];
     android.profile['dns'] = '10.0.0.53';
     android.prepare(tester);
     final session = android.session;
@@ -265,7 +320,53 @@ void main() {
     for (final value in ['10.0.0.7/32', '10.0.0.0/24', '10.0.0.53']) {
       expect(find.text(value), findsOneWidget);
     }
-    expect(find.textContaining('未启用按域名或应用分流'), findsOneWidget);
+    expect(find.text('按应用分流'), findsOneWidget);
+    expect(find.text('自定义域名'), findsOneWidget);
+    expect(find.textContaining('加密 DNS'), findsOneWidget);
+    expect(find.text('应用 · 直连'), findsOneWidget);
+    expect(find.text('应用 · 个人服务器'), findsNothing);
+    expect(find.text('4 次'), findsOneWidget);
+    expect(find.text('域名 · 个人服务器'), findsOneWidget);
+    expect(find.text('7 次'), findsOneWidget);
+    expect(find.text('共享 IP 冲突 · 个人服务器'), findsOneWidget);
+    expect(find.text('3 次'), findsOneWidget);
+    expect(android.calls, isNot(contains('listApps')));
+  });
+
+  testWidgets('直连模式无需服务器，隐藏握手和延迟，手动查询云弦自身的外网 IP', (tester) async {
+    final android = _Android()
+      ..empty = true
+      ..rules = {
+        'mode': 'direct',
+        'version': 2,
+        'lan': false,
+        'apps': [],
+        'domains': [],
+      };
+    android.snapshot.addAll({
+      'phase': 'connected',
+      'mode': 'direct',
+      'direct': true,
+      'authorized': true,
+      'hits': [0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0],
+    });
+    android.prepare(tester);
+    final session = android.session;
+    await android.show(tester, () => VpnTrafficPage(session: session));
+    expect(find.text('直连中'), findsOneWidget);
+    expect(find.text('最近握手'), findsNothing);
+    expect(find.text('连接验证耗时'), findsNothing);
+    expect(find.text('1.55 MB'), findsOneWidget);
+    await android.show(tester, () => VpnRoutesPage(session: session));
+    expect(find.text('9 次'), findsOneWidget);
+    expect(find.text('隧道路由 · AllowedIPs'), findsNothing);
+    await android.show(tester, android.settings);
+    expect(find.text('云弦 Android 0.7.3'), findsOneWidget);
+    await _tap(tester, '外网 IP');
+    expect(find.textContaining('云弦自身'), findsOneWidget);
+    expect(android.calls, isNot(contains('publicIp')));
+    await _tap(tester, '查询外网 IP');
+    expect(find.text('192.0.2.19'), findsOneWidget);
   });
 
   testWidgets('显示与复制手机公钥，新增仅提交公开资料和已确认的路由参数', (tester) async {

@@ -20,6 +20,14 @@ if (!$AndroidSdk) {
 if (!$AndroidSdk -or !(Test-Path -LiteralPath "$AndroidSdk\platforms\android-36\android.jar")) {
     throw 'Pass -AndroidSdk with an Android SDK including platform 36.'
 }
+if (!(Get-Command go.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'Install Go 1.24 or later and add its bin directory to PATH.'
+}
+foreach ($asset in 'geodata\geosite.dat','country.mmdb') {
+    if (!(Test-Path -LiteralPath "$root\client\assets\core\$asset" -PathType Leaf)) {
+        throw 'Run node tool/fetch-pinned-assets.mjs --only=geo to prepare the Android routing data.'
+    }
+}
 
 $sdk = (Resolve-Path -LiteralPath $AndroidSdk).Path
 $previous = @{}
@@ -35,7 +43,7 @@ try {
     if (!$env:FLUTTER_STORAGE_BASE_URL) { $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn' }
 
     # Keep the Android version independent of the Windows release in pubspec.yaml.
-    $options = @("--$Mode", '--target-platform=android-arm64', '--build-name=0.7.2', '--build-number=2')
+    $options = @("--$Mode", '--target-platform=android-arm64', '--build-name=0.7.3', '--build-number=3')
     if ($NoPub) { $options += '--no-pub' }
     if ($VerbosePreference -eq 'Continue') { $options += '--verbose' }
     & $flutter build apk @options

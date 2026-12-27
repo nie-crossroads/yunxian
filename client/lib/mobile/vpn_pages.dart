@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'components.dart';
 import 'profile_sheets.dart';
+import 'vpn_rules.dart';
 import 'vpn_session.dart';
 
 class VpnSettingsPage extends StatelessWidget {
@@ -26,7 +27,7 @@ class VpnSettingsPage extends StatelessWidget {
             title: 'VPN 授权',
             value: session.authorizationLabel,
             valueColor: c.jade,
-            enabled: session.authorized || session.idle,
+            enabled: !session.busy && (session.authorized || session.idle),
             onTap: session.authorized ? session.vpnSettings : session.authorize,
           ),
           MobileRow(
@@ -54,12 +55,15 @@ class VpnSettingsPage extends StatelessWidget {
                 listenable: session,
                 builder: (context, _) {
                   final routes = session.profile?['allowedRoutes'] as String?;
-                  if (!session.connected ||
+                  if (!session.connected) {
+                    return const Note('请先连接 VPN，再查询云弦当前使用的出口。');
+                  }
+                  if (!session.direct &&
                       routes?.split(',').contains('0.0.0.0/0') != true) {
                     return const Note('请先连接包含 IPv4 默认路由 0.0.0.0/0 的服务器。');
                   }
                   return _IpQuery(
-                    key: ValueKey(session.selectedId),
+                    key: ValueKey((session.selectedId, session.rules.version)),
                     session: session,
                   );
                 },
@@ -70,7 +74,7 @@ class VpnSettingsPage extends StatelessWidget {
         _Section('本机信息', [
           MobileRow(
             leading: const Glyph('pulse'),
-            title: '隧道状态',
+            title: 'VPN 状态',
             subtitle: session.error,
             value: session.status,
             valueColor: session.connected ? c.jade : null,
@@ -79,7 +83,7 @@ class VpnSettingsPage extends StatelessWidget {
           const MobileRow(
             leading: Glyph('settings'),
             title: '应用版本',
-            value: '云弦 Android 0.7.2',
+            value: '云弦 Android 0.7.3',
             arrow: false,
           ),
         ]),
@@ -119,7 +123,10 @@ class _IpQueryState extends State<_IpQuery> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Note('点击查询后，云弦会通过当前隧道访问 api.ipify.org。该服务会看到你的出口 IPv4 地址。'),
+      Note(
+        '当前为${widget.session.rules.mode.label}模式。点击查询后，云弦会按当前策略访问 api.ipify.org。该服务会看到云弦自身的出口 IPv4 地址。',
+      ),
+      const Note('其他应用和网站可能使用不同的出口。'),
       if (_result case final result?) ...[
         const SizedBox(height: 12),
         SelectableText(result, style: const TextStyle(fontSize: 18)),
@@ -185,10 +192,13 @@ class VpnTrafficPage extends StatelessWidget {
             arrow: false,
           ),
         ]),
-        _Section('WireGuard 隧道', [
+        _Section('本次连接', [
           MobileRow(
-            leading: const Glyph('cloud'),
-            title: session.profile?['label'] ?? '未选择服务器',
+            leading: Glyph(session.direct ? 'globe' : 'cloud'),
+            title: session.direct
+                ? '直连模式'
+                : session.profile?['label'] ??
+                      (session.ready ? '未选择服务器' : 'WireGuard'),
             value: session.status,
             arrow: false,
           ),
@@ -198,22 +208,24 @@ class VpnTrafficPage extends StatelessWidget {
             value: elapsed,
             arrow: false,
           ),
-          MobileRow(
-            leading: const Glyph('shield'),
-            title: '最近握手',
-            value: handshake == null
-                ? '暂无'
-                : handshake.toString().split('.').first,
-            arrow: false,
-          ),
-          MobileRow(
-            leading: const Glyph('pulse'),
-            title: '连接验证耗时',
-            value: latency == null ? '暂无' : '$latency ms',
-            arrow: false,
-          ),
+          if (!session.direct) ...[
+            MobileRow(
+              leading: const Glyph('shield'),
+              title: '最近握手',
+              value: handshake == null
+                  ? '暂无'
+                  : handshake.toString().split('.').first,
+              arrow: false,
+            ),
+            MobileRow(
+              leading: const Glyph('pulse'),
+              title: '连接验证耗时',
+              value: latency == null ? '暂无' : '$latency ms',
+              arrow: false,
+            ),
+          ],
         ]),
-        const Note('流量来自本次 WireGuard 连接，包含隧道验证流量。断开后清零，不保留历史。'),
+        const Note('只统计 VPN 接管的应用数据，包括直连和经 WireGuard 转发的流量，不含协议头。断开后清零。'),
       ],
     );
   }
@@ -223,9 +235,34 @@ class VpnRoutesPage extends StatelessWidget {
   const VpnRoutesPage({super.key, required this.session});
   final VpnSession session;
 
+  // Keep the same order as the counters supplied by the Android data plane.
+  static const _reasons = [
+    '其他目标 · 个人服务器',
+    '局域网 · 直连',
+    '应用 · 直连',
+    '应用 · 个人服务器',
+    '域名 · 直连',
+    '域名 · 个人服务器',
+    '中国大陆域名 · 直连',
+    '中国大陆 IP · 直连',
+    '全局模式',
+    '直连模式',
+    '共享 IP 冲突 · 个人服务器',
+  ];
+
   @override
   Widget build(BuildContext context) {
     final profile = session.profile;
+    final hits = [
+      for (final (index, count) in session.hits.indexed)
+        if (count > 0 && index < _reasons.length)
+          MobileRow(
+            title: _reasons[index],
+            value: '$count 次',
+            arrow: false,
+            minHeight: 48,
+          ),
+    ];
     Widget addresses(String title, String values) => _Section(title, [
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -244,17 +281,24 @@ class VpnRoutesPage extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Section(session.connected ? '隧道已生效' : session.status, [
+        VpnRulesPage(host: session, disabledNote: session.ruleNotice),
+        const SizedBox(height: 12),
+        const Note(
+          '域名识别依赖系统明文 DNS 查询。使用加密 DNS 或读取缓存时，可能只能按 IP 分流。共享 IP 的域名规则冲突时走个人服务器。',
+        ),
+        const SizedBox(height: 18),
+        if (session.connected && hits.isNotEmpty)
+          _Section('本次规则命中 · 连接数', hits),
+        _Section(session.direct ? '服务器资料 · 直连模式下不使用' : 'WireGuard 服务器资料', [
           _serverRow(context, session),
         ]),
         if (profile != null) ...[
           addresses('隧道路由 · AllowedIPs', profile['allowedRoutes']),
           addresses('手机隧道地址', profile['addresses']),
           addresses('DNS 服务器', profile['dns']),
+          if (!session.direct)
+            const Note('使用此服务器时，云弦只接管 AllowedIPs 范围内的流量，再按分流规则选择出口。'),
         ],
-        const Note(
-          '连接后，目标 IP 落在 AllowedIPs 网段内的流量会通过 WireGuard 隧道。当前未启用按域名或应用分流。',
-        ),
       ],
     );
   }
@@ -263,9 +307,16 @@ class VpnRoutesPage extends StatelessWidget {
 Widget _serverRow(BuildContext context, VpnSession session) => MobileRow(
   leading: const Glyph('cloud'),
   title: '服务器配置',
-  subtitle: '查看和复制手机公钥',
-  value: session.profile?['label'] ?? '未添加',
-  onTap: () => showProfileSheet(context, session),
+  subtitle: session.ready
+      ? '查看和复制手机公钥'
+      : session.busy
+      ? '正在读取服务器资料'
+      : '点按重新读取资料',
+  value: session.ready ? (session.profile?['label'] ?? '未添加') : null,
+  enabled: !session.busy,
+  onTap: session.ready
+      ? () => showProfileSheet(context, session)
+      : session.retryCatalog,
 );
 
 class _Section extends StatelessWidget {

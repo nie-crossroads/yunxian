@@ -8,6 +8,7 @@ import 'demo_session.dart';
 import 'rules.dart';
 import 'overview_session.dart';
 import 'profile_sheets.dart';
+import 'vpn_rules.dart';
 import 'vpn_session.dart';
 
 class OverviewPage extends StatelessWidget {
@@ -54,9 +55,12 @@ class OverviewPage extends StatelessWidget {
                 child: Column(
                   children: [
                     InkWell(
-                      onTap: () => model is VpnSession
-                          ? showProfileSheet(context, model)
-                          : showServers(context, model as DemoSession),
+                      onTap: switch (model) {
+                        VpnSession(busy: true) => null,
+                        VpnSession(ready: false) => model.retryCatalog,
+                        VpnSession() => () => showProfileSheet(context, model),
+                        _ => () => showServers(context, model as DemoSession),
+                      },
                       child: section(.20, _Server(session: session)),
                     ),
                     const Divider(),
@@ -67,10 +71,10 @@ class OverviewPage extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              Expanded(
+                              const Expanded(
                                 child: Text(
-                                  model is VpnSession ? '接入范围' : '分流模式',
-                                  style: const TextStyle(
+                                  '分流模式',
+                                  style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -102,9 +106,25 @@ class OverviewPage extends StatelessWidget {
                             ],
                           ),
                           if (!small) const SizedBox(height: 4),
-                          if (model is VpnSession)
-                            _Scope(session: model)
-                          else
+                          if (model is VpnSession) ...[
+                            VpnModePicker(
+                              host: model,
+                              compact: true,
+                              disabledNote: model.ruleNotice,
+                            ),
+                            if (model.error case final error?)
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  error,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    height: 1.5,
+                                    color: c.danger,
+                                  ),
+                                ),
+                              ),
+                          ] else
                             ModePicker(rules: (model as DemoSession).rules),
                         ],
                       ),
@@ -206,6 +226,11 @@ class _Landscape extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = MobileColors.of(context);
     final compact = height < 270;
+    final model = session;
+    final canCancel =
+        !model.idle &&
+        !model.connected &&
+        (model is! VpnSession || model.canStop);
     final powerSize = (height * .315).clamp(69.0, 106.0);
     final image = Image.asset(
       c.dark ? 'assets/mobile/night.webp' : 'assets/mobile/day.webp',
@@ -280,9 +305,7 @@ class _Landscape extends StatelessWidget {
                       ValueListenableBuilder(
                         valueListenable: session.seconds,
                         builder: (_, seconds, _) => Text(
-                          !session.idle && !session.connected
-                              ? '点按取消'
-                              : _elapsed(seconds),
+                          canCancel ? '点按取消' : _elapsed(seconds),
                           style: TextStyle(
                             fontSize: 15.7,
                             letterSpacing: 1.4,
@@ -312,6 +335,9 @@ class _Power extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = MobileColors.of(context);
     final busy = !session.idle && !session.connected;
+    final model = session;
+    final enabled =
+        model is! VpnSession || (!model.busy && (model.idle || model.canStop));
     return Semantics(
       label: busy
           ? '取消连接'
@@ -319,23 +345,28 @@ class _Power extends StatelessWidget {
           ? '断开连接'
           : '连接 VPN',
       button: true,
+      enabled: enabled,
       toggled: session.connected,
       child: GestureDetector(
         key: const ValueKey('power'),
-        onTap: () {
-          final model = session;
-          if (model is DemoSession) {
-            pressPower(context, model);
-          } else if (model is VpnSession) {
-            if (!model.idle) {
-              model.stop();
-            } else if (model.profile == null) {
-              showProfileSheet(context, model);
-            } else {
-              model.connect();
-            }
-          }
-        },
+        onTap: !enabled
+            ? null
+            : () {
+                if (model is DemoSession) {
+                  pressPower(context, model);
+                } else if (model is VpnSession) {
+                  if (model.busy) return;
+                  if (model.canStop) {
+                    model.stop();
+                  } else if (!model.ready) {
+                    model.retryCatalog();
+                  } else if (!model.direct && model.profile == null) {
+                    showProfileSheet(context, model);
+                  } else {
+                    model.connect();
+                  }
+                }
+              },
         behavior: HitTestBehavior.opaque,
         child: Stack(
           clipBehavior: Clip.none,
@@ -420,57 +451,6 @@ class _Power extends StatelessWidget {
   }
 }
 
-class _Scope extends StatelessWidget {
-  const _Scope({required this.session});
-  final VpnSession session;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = MobileColors.of(context);
-    final profile = session.profile;
-    final all =
-        profile != null &&
-        (profile['allowedRoutes'] as String)
-            .split(',')
-            .map((r) => r.trim())
-            .contains('0.0.0.0/0');
-    final note =
-        session.error ??
-        (profile == null
-            ? '添加个人服务器后，请在服务器登记这台手机的公钥。'
-            : !session.authorized
-            ? '点按上方电源键连接，云弦会先检查系统 VPN 授权。'
-            : session.connected
-            ? '已完成 WireGuard 握手和隧道连通性验证。'
-            : '点按上方电源键，通过所选服务器连接。');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (profile != null)
-          Text(
-            all ? '全部 IPv4 流量' : '指定网段',
-            style: TextStyle(
-              color: c.jade,
-              fontWeight: FontWeight.w600,
-              fontSize: 15,
-            ),
-          ),
-        const SizedBox(height: 4),
-        Text(
-          note,
-          style: TextStyle(
-            fontSize: 13.5,
-            height: 1.5,
-            color: session.error == null
-                ? c.soft
-                : Theme.of(context).colorScheme.error,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _Server extends StatelessWidget {
   const _Server({required this.session});
   final OverviewSession session;
@@ -482,10 +462,15 @@ class _Server extends StatelessWidget {
     final model = session;
     final demo = model is DemoSession ? model : null;
     final vpn = model is VpnSession ? model : null;
-    final direct = demo?.direct ?? false;
+    final direct = vpn?.direct ?? demo?.direct ?? false;
     final server = demo?.server;
     final latency = vpn?.latencyMs ?? server?.delay;
     final profile = vpn?.profile;
+    final missing = vpn != null && !vpn.ready
+        ? (vpn.busy ? '正在读取服务器资料' : '点按重新读取资料')
+        : vpn?.connected == true
+        ? '当前服务器资料不可用'
+        : '添加个人服务器';
     return Row(
       spacing: narrow ? 8 : 12,
       children: [
@@ -498,7 +483,7 @@ class _Server extends StatelessWidget {
               Text(
                 direct
                     ? '直连模式'
-                    : server?.name ?? profile?['label'] as String? ?? '添加个人服务器',
+                    : server?.name ?? profile?['label'] as String? ?? missing,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -512,7 +497,9 @@ class _Server extends StatelessWidget {
                     : profile != null
                     ? 'WireGuard · ${vpn!.authorized ? '已获系统授权' : '连接时检查授权'}'
                     : server == null
-                    ? '尚未登记设备'
+                    ? (vpn != null && (!vpn.ready || vpn.connected)
+                          ? 'WireGuard'
+                          : '尚未登记设备')
                     : '${server.country} · WireGuard',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

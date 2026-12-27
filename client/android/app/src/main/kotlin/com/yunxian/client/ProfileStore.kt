@@ -20,7 +20,7 @@ import org.json.JSONArray
  * One phone identity per installation. All calls run on the VPN worker.
  * Only a public catalog crosses the Flutter bridge. The first entry is active.
  */
-internal class ProfileStore(context: Context, private val namespace: String = "phone") {
+internal class ProfileStore(context: Context, val namespace: String = "phone") {
     init {
         require(namespace == "phone" || namespace == "acceptance")
     }

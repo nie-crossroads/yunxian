@@ -338,7 +338,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
             ],
           ),
           const SizedBox(height: 8),
-          const Note('多个地址或网段以逗号分隔。默认路由将全部 IPv4 流量送入隧道。'),
+          const Note('多个地址或网段以逗号分隔。默认路由接管全部 IPv4 流量，再按分流规则选择出口。'),
           const SizedBox(height: 18),
           const Text('连接验证', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),

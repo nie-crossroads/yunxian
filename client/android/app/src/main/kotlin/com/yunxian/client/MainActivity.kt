@@ -16,6 +16,7 @@ import javax.net.ssl.HttpsURLConnection
 
 class MainActivity : FlutterActivity() {
     private val store by lazy { ProfileStore(applicationContext) }
+    private val policies by lazy { PolicyStore(applicationContext) }
     private var permissionResult: MethodChannel.Result? = null
     private var askedNotifications = false
     private var editing = false
@@ -63,7 +64,20 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
-                "catalog", "save", "select", "remove" -> profiles(call, result)
+                "catalog", "save", "select", "remove", "saveRules" -> profiles(call, result)
+                "listApps" -> {
+                    if (Build.VERSION.SDK_INT < 29) {
+                        result.error("apps", "按应用选择出口需要 Android 10 或以上版本。", null)
+                        return
+                    }
+                    VpnRuntime.worker.execute {
+                        val apps = runCatching { DeviceApps.list(applicationContext) }.getOrNull()
+                        runOnUiThread {
+                            if (apps == null) result.error("apps", "无法读取可用应用。", null)
+                            else result.success(apps)
+                        }
+                    }
+                }
                 "connect" -> {
                     check(!editing && permissionResult == null)
                     VpnRuntime.start(applicationContext, store, call.arguments as String)
@@ -100,12 +114,13 @@ class MainActivity : FlutterActivity() {
         if (edit) editing = true
         VpnRuntime.worker.execute {
             val outcome = runCatching {
+                if (call.method == "saveRules") return@runCatching policies.save(call.arguments as Map<*, *>).toMap()
                 when (call.method) {
                     "save" -> store.save(call.arguments as Map<*, *>)
                     "select" -> store.select(call.arguments as String)
                     "remove" -> store.remove(call.arguments as String)
                 }
-                store.catalog()
+                store.catalog() + ("rules" to policies.load().toMap())
             }
             runOnUiThread {
                 if (edit) editing = false

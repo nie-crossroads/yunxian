@@ -12,7 +12,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
-        <!-- Publish only our foreground-aware GoBackend service. -->
+        <!-- Only our routing service owns the Android VPN interface. -->
         <service android:name="com.wireguard.android.backend.GoBackend$VpnService"
             tools:node="remove"/>
         <!-- A user-approved VPN qualifies for systemExempted without exact alarms.
@@ -63,6 +63,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

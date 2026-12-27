@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yunxian/domain/session.dart';
 import 'package:yunxian/mobile/mobile_app.dart';
 import 'package:yunxian/mobile/vpn_session.dart';
 
@@ -26,12 +27,26 @@ class _VpnPlatform {
   bool? authorized;
   bool grant = true;
   Completer<bool>? permission;
+  Completer<void>? load, write;
+  String? mode;
+  String server = 'phone';
+  bool readFailure = false;
   int elapsedMs = 12500, rx = 1500000, tx = 10000;
 
   Future<Object?> _handle(MethodCall call) async {
     calls.add(call.method);
     switch (call.method) {
+      case 'saveRules':
+        await write?.future;
+        final data = Map<String, dynamic>.from(call.arguments as Map);
+        return {...data, 'version': (data['version'] as int) + 1};
+      case 'save':
       case 'catalog':
+        if (call.method == 'save') await write?.future;
+        await load?.future;
+        if (readFailure) {
+          throw PlatformException(code: 'profile', message: '读取失败');
+        }
         return {
           'devicePublicKey': deviceKey,
           'selectedId': empty ? null : 'phone',
@@ -46,13 +61,15 @@ class _VpnPlatform {
                 'allowedRoutes': '10.0.0.0/24',
                 'dns': '',
               },
+            if (server == 'active') {'id': 'active', 'label': '正在使用的服务器'},
           ],
         };
       case 'snapshot':
         final active = phase == 'connected';
         return {
           'phase': phase,
-          'id': phase == 'idle' ? null : 'phone',
+          'id': phase == 'idle' ? null : server,
+          'mode': phase == 'idle' ? null : mode,
           'authorized': authorized,
           'notifications': true,
           'failure': failure,
@@ -101,6 +118,114 @@ Future<void> _openApp(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('规则保存期间电源暂不可用，切换页面不误报连接或发出断开', (tester) async {
+    final platform = _VpnPlatform(tester)..write = Completer<void>();
+    await _openApp(tester);
+    await tester.tap(find.text('直连'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在保存'), findsOneWidget);
+    final power = find.byKey(const ValueKey('power'));
+    expect(tester.widget<GestureDetector>(power).onTap, isNull);
+    await tester.tap(power, warnIfMissed: false);
+    await tester.tap(find.byKey(const ValueKey('tab-rules')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请先断开'), findsNothing);
+    expect(find.textContaining('正在保存'), findsOneWidget);
+    platform.write!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('直连模式下始终开启'), findsOneWidget);
+    expect(platform.calls, isNot(contains('disconnect')));
+    expect(platform.calls, isNot(contains('authorize')));
+    expect(platform.calls, isNot(contains('connect')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('资料和规则写入互斥，写入完成前不能授权、连接或误断开', (tester) async {
+    final platform = _VpnPlatform(tester);
+    final session = await platform.session(tester);
+    for (final rules in [true, false]) {
+      platform.write = Completer<void>();
+      final pending = rules
+          ? session.saveRules(session.rules.withMode(RouteMode.global))
+          : session.saveProfile(session.profile!);
+      expect(session.busy, isTrue);
+      expect(session.canEditRules, isFalse);
+      await session.authorize();
+      await session.connect();
+      await session.stop();
+      await expectLater(
+        session.saveProfile(session.profile!),
+        throwsFormatException,
+      );
+      await expectLater(
+        session.saveRules(session.rules),
+        throwsFormatException,
+      );
+      platform.write!.complete();
+      await pending;
+      expect(session.canEditRules, isTrue);
+    }
+    expect(platform.calls.where((name) => name == 'saveRules'), hasLength(1));
+    expect(platform.calls.where((name) => name == 'save'), hasLength(1));
+    expect(platform.calls, isNot(contains('authorize')));
+    expect(platform.calls, isNot(contains('connect')));
+    expect(platform.calls, isNot(contains('disconnect')));
+  });
+
+  testWidgets('恢复直连时先用原生模式，迟到的资料不能覆盖会话或触发断开', (tester) async {
+    final platform = _VpnPlatform(tester)
+      ..phase = 'connected'
+      ..mode = 'direct'
+      ..server = ''
+      ..load = Completer<void>();
+    await _openApp(tester);
+    expect(find.text('直连中'), findsOneWidget);
+    expect(find.text('添加个人服务器'), findsNothing);
+    final power = find.byKey(const ValueKey('power'));
+    expect(tester.widget<GestureDetector>(power).onTap, isNull);
+    await tester.tap(power, warnIfMissed: false);
+    platform.load!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('直连中'), findsOneWidget);
+    expect(tester.widget<GestureDetector>(power).onTap, isNotNull);
+    await tester.tap(find.byKey(const ValueKey('tab-traffic')));
+    await tester.pumpAndSettle();
+    expect(find.text('最近握手'), findsNothing);
+    expect(find.text('连接验证耗时'), findsNothing);
+    expect(platform.calls, isNot(contains('disconnect')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('原生活跃服务器和模式优先，回到空闲时恢复已保存的选择', (tester) async {
+    final platform = _VpnPlatform(tester)
+      ..phase = 'connected'
+      ..server = 'active'
+      ..mode = 'global';
+    final session = VpnSession()..setVisible(false);
+    addTearDown(session.dispose);
+    await tester.pump();
+    expect(session.profile?['label'], '正在使用的服务器');
+    expect(session.rules.mode, RouteMode.global);
+    platform.phase = 'idle';
+    await session.refresh();
+    expect(session.profile?['label'], '自用服务器');
+    expect(session.rules.mode, RouteMode.rule);
+  });
+
+  testWidgets('加载资料失败后可以重试，不误启动连接或打开空表单', (tester) async {
+    final platform = _VpnPlatform(tester)..readFailure = true;
+    await _openApp(tester);
+    expect(find.text('读取失败'), findsOneWidget);
+    platform.readFailure = false;
+    await tester.tap(find.byKey(const ValueKey('power')));
+    await tester.pumpAndSettle();
+    expect(find.text('自用服务器'), findsOneWidget);
+    expect(find.text('读取失败'), findsNothing);
+    expect(platform.calls, isNot(contains('authorize')));
+    expect(platform.calls, isNot(contains('connect')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('默认进入正式模式，未登记时点电源可打开表单，不申请授权或连接', (tester) async {
     final platform = _VpnPlatform(tester, empty: true);
     await _openApp(tester);
