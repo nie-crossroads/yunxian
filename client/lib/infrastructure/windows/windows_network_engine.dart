@@ -12,6 +12,7 @@ import '../../domain/session.dart';
 import '../../domain/usage.dart';
 import '../mihomo/control_client.dart';
 import '../mihomo/core_locator.dart';
+import '../mihomo/loopback_ports.dart';
 import '../mihomo/mihomo_config.dart';
 import '../mihomo/mihomo_process.dart';
 import '../platform/recovery_journal.dart';
@@ -62,12 +63,14 @@ class _AttemptAborted implements Exception {
   const _AttemptAborted();
 }
 
+typedef _OnlineExit = ({String member, Uri uri, String label});
+
 /// Real Windows adapter around the pinned Mihomo kernel.
 ///
 /// All operations that change process or registry state are serialized. Each
 /// `activate`/`stop` bumps an intent token so an in-flight attempt notices it
 /// was superseded and restores what it changed before the next command runs.
-class WindowsNetworkEngine extends NetworkEngine {
+class WindowsNetworkEngine extends NetworkEngine implements OnlineServerEngine {
   WindowsNetworkEngine({
     required this.paths,
     CoreLocator? locator,
@@ -95,10 +98,10 @@ class WindowsNetworkEngine extends NetworkEngine {
        rules = rules ?? JsonRuleRepository(paths.rulesFile),
        launcher = launcher ?? IoCoreProcessLauncher(),
        processes = processes ?? const WindowsProcessInspector(),
+       _ports = LoopbackPorts(portAllocator),
        _clientFactory =
            clientFactory ??
-           ((port, secret) => ControlClient(port: port, secret: secret)),
-       _portAllocator = portAllocator ?? _ephemeralLoopbackPort;
+           ((port, secret) => ControlClient(port: port, secret: secret));
 
   final AppPaths paths;
   final CoreLocator locator;
@@ -110,7 +113,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   final CoreProcessLauncher launcher;
   final ProcessInspector processes;
   final ControlClientFactory _clientFactory;
-  final Future<int> Function() _portAllocator;
+  final LoopbackPorts _ports;
   final Map<String, String> hosts;
   final Duration startupTimeout;
   final Duration exitProbeTimeout;
@@ -128,10 +131,12 @@ class WindowsNetworkEngine extends NetworkEngine {
   RecoveryRecord? _activeRecord;
   CoreProcessHandle? _handle;
   ControlClient? _control;
-  ControlClient? _exitProbeControl;
+  Completer<void>? _activationCancelled;
   SessionPlan? _runningPlan;
   EngineReadyEvent? _ready;
   Uri? _runningHealthUri;
+  Map<String, _OnlineExit> _onlineExits = const {};
+  bool _selectionUncertain = false;
   Timer? _ticker;
   Future<void>? _sampling;
   final Map<CoreProcessHandle, int> _exitCodes = {};
@@ -168,6 +173,13 @@ class WindowsNetworkEngine extends NetworkEngine {
     if (intent != _intent) throw const _AttemptAborted();
   }
 
+  void _cancelActivationProbe() {
+    final pending = _activationCancelled;
+    if (pending == null || pending.isCompleted) return;
+    pending.complete();
+    _control?.close();
+  }
+
   bool _tryLockSession() {
     if (_sessionLock != null) return true;
     final lockFile = File('${journal.file.path}.lock');
@@ -188,17 +200,6 @@ class WindowsNetworkEngine extends NetworkEngine {
     final lock = _sessionLock;
     _sessionLock = null;
     lock?.closeSync();
-  }
-
-  static Future<int> _ephemeralLoopbackPort() async {
-    final socket = await ServerSocket.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-      shared: false,
-    );
-    final port = socket.port;
-    await socket.close();
-    return port;
   }
 
   static String _randomToken(int bytes) {
@@ -234,7 +235,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   @override
   Future<void> activate(SessionPlan plan) {
     final intent = ++_intent;
-    _exitProbeControl?.close();
+    _cancelActivationProbe();
     return _serialized(() async {
       if (intent != _intent) {
         throw const EngineFailure(
@@ -281,6 +282,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         );
       } finally {
         if (_activeRecord == null) _unlockSession();
+        await _ports.release();
       }
     });
   }
@@ -288,7 +290,7 @@ class WindowsNetworkEngine extends NetworkEngine {
   @override
   Future<RecoveryReport?> stop(int sessionId) {
     ++_intent;
-    _exitProbeControl?.close();
+    _cancelActivationProbe();
     return _serialized(() async {
       try {
         return await _safeCleanup(sampleTraffic: true);
@@ -386,6 +388,80 @@ class WindowsNetworkEngine extends NetworkEngine {
     }
   }
 
+  @override
+  Future<int> probeAlternative(String id, {required Duration timeout}) async {
+    final target = _onlineExits[id];
+    final control = _control;
+    if (target == null || control == null || _ready == null) {
+      throw const EngineFailure('备用服务器未加载。', code: FailureCode.configInvalid);
+    }
+    return control.proxyDelay(target.member, url: target.uri, timeout: timeout);
+  }
+
+  @override
+  Future<bool> switchServer(
+    String id, {
+    required int revision,
+    required int latencyMs,
+  }) {
+    final intent = _intent;
+    return _serialized(() async {
+      final plan = _runningPlan;
+      final previous = _onlineExits[plan?.serverId];
+      final target = _onlineExits[id];
+      final ready = _ready;
+      final control = _control;
+      const unknown = EngineFailure(
+        '无法确认内核当前出口，请重新连接。',
+        code: FailureCode.exitUnreachable,
+        step: FailureStep.verifyExit,
+        retryable: true,
+      );
+      if (intent != _intent ||
+          plan == null ||
+          plan.revision != revision ||
+          previous == null ||
+          target == null ||
+          ready == null ||
+          control == null) {
+        throw unknown;
+      }
+      _selectionUncertain = true;
+      try {
+        await control.selectMember(proxyOutbound, target.member);
+      } catch (_) {
+        // A lost PUT response is ambiguous. Read the actual selection below.
+      }
+      final String? selected;
+      try {
+        selected = await control.selectedMember(proxyOutbound);
+      } catch (_) {
+        throw unknown;
+      }
+      if (intent != _intent || _ready != ready) throw unknown;
+      if (selected == previous.member) {
+        _selectionUncertain = false;
+        return false;
+      }
+      if (selected != target.member) throw unknown;
+      _runningPlan = plan.withServer(id);
+      _runningHealthUri = target.uri;
+      _ready = EngineReadyEvent(
+        sessionId: ready.sessionId,
+        revision: ready.revision,
+        mode: ready.mode,
+        effectiveTun: ready.effectiveTun,
+        effectiveProxy: ready.effectiveProxy,
+        streamId: ready.streamId,
+        serverLabel: target.label,
+        latencyMs: latencyMs,
+        intakeWarning: ready.intakeWarning,
+      );
+      _selectionUncertain = false;
+      return true;
+    });
+  }
+
   Future<RecoveryReport> _recoverSavedSession() async {
     final RecoveryRecord? record;
     try {
@@ -437,6 +513,8 @@ class WindowsNetworkEngine extends NetworkEngine {
         running.mode == plan.mode &&
         running.lan == plan.lan &&
         running.serverId == plan.serverId &&
+        running.automaticSelection == plan.automaticSelection &&
+        !_selectionUncertain &&
         (plan.mode != RouteMode.rule ||
             running.rulesVersion == plan.rulesVersion) &&
         (!plan.tun || current.effectiveTun) &&
@@ -499,6 +577,8 @@ class WindowsNetworkEngine extends NetworkEngine {
     ServerProfile? profile;
     String? privateKeyBase64;
     Uri? healthUri;
+    final alternatives = <ProbeProxyEntry>[];
+    final exits = <String, _OnlineExit>{};
     if (plan.needsServer) {
       List<ServerProfile> profiles;
       try {
@@ -525,13 +605,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         );
       }
       try {
-        profile.parsedEndpoint;
-        final url = Uri.parse(profile.healthCheckUrl ?? defaultHealthCheckUrl);
-        if ((url.scheme != 'http' && url.scheme != 'https') ||
-            url.host.isEmpty) {
-          throw const FormatException('invalid health check URL');
-        }
-        healthUri = url;
+        healthUri = _healthUri(profile);
       } catch (error) {
         throw EngineFailure(
           '服务器配置无效：端点或验证地址格式不正确。',
@@ -541,8 +615,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         );
       }
       try {
-        final raw = await keyStore.resolve(profile.keyRef);
-        privateKeyBase64 = base64.encode(raw);
+        privateKeyBase64 = await _readKey(profile);
       } on KeyStoreException catch (error) {
         throw EngineFailure(
           error.message,
@@ -556,6 +629,42 @@ class WindowsNetworkEngine extends NetworkEngine {
           step: FailureStep.prepare,
           cause: error,
         );
+      }
+      if (plan.automaticSelection) {
+        exits[profile.id] = (
+          member: firstOnlineMember,
+          uri: healthUri,
+          label: profile.label,
+        );
+        final peers = {(profile.publicKey, privateKeyBase64)};
+        for (final candidate in profiles) {
+          _check(intent);
+          if (exits.containsKey(candidate.id)) continue;
+          try {
+            final uri = _healthUri(candidate);
+            validateWireGuardMember(candidate);
+            final key = await _readKey(candidate);
+            // A duplicate peer would compete for the same WireGuard endpoint.
+            if (!peers.add((candidate.publicKey, key))) continue;
+            final name = 'YX-ROUTE-${alternatives.length + 2}';
+            alternatives.add(
+              ProbeProxyEntry(
+                name: name,
+                server: candidate,
+                privateKeyBase64: key,
+              ),
+            );
+            exits[candidate.id] = (
+              member: name,
+              uri: uri,
+              label: candidate.label,
+            );
+          } catch (_) {
+            // A missing backup key must not take down the chosen exit.
+            // probeAlternative reports the unavailable member to the UI.
+            continue;
+          }
+        }
       }
     }
     _check(intent);
@@ -594,11 +703,13 @@ class WindowsNetworkEngine extends NetworkEngine {
     int mixedPort;
     int controllerPort;
     try {
-      mixedPort = await _portAllocator();
-      do {
-        controllerPort = await _portAllocator();
-      } while (controllerPort == mixedPort);
+      final ports = await _ports.reserve(check: () => _check(intent));
+      mixedPort = ports.mixed;
+      controllerPort = ports.controller;
+    } on _AttemptAborted {
+      rethrow;
     } catch (error) {
+      _check(intent);
       throw EngineFailure(
         '无法分配本机回环端口，请检查网络后重试。',
         code: FailureCode.portConflict,
@@ -627,6 +738,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     _secretsToRedact = {
       controllerSecret,
       if (privateKeyBase64 != null) privateKeyBase64,
+      for (final entry in alternatives) entry.privateKeyBase64,
     };
     try {
       await journal.save(record);
@@ -647,6 +759,7 @@ class WindowsNetworkEngine extends NetworkEngine {
         plan: plan,
         server: profile,
         privateKeyBase64: privateKeyBase64,
+        alternatives: alternatives,
         mixedPort: mixedPort,
         controllerPort: controllerPort,
         controllerSecret: controllerSecret,
@@ -673,6 +786,9 @@ class WindowsNetworkEngine extends NetworkEngine {
     }
     _check(intent);
 
+    await _ports.release();
+    _check(intent);
+    _logRing.clear();
     final CoreProcessHandle handle;
     final kernelStartedAt = DateTime.now().toUtc();
     try {
@@ -699,7 +815,9 @@ class WindowsNetworkEngine extends NetworkEngine {
         _maybeLost(handle, code);
       }),
     );
-    handle.output.listen(_recordLog);
+    handle.output.listen((line) {
+      if (_handle == handle) _recordLog(line);
+    });
     for (final line in handle.recentOutput) {
       _recordLog(line);
     }
@@ -786,6 +904,10 @@ class WindowsNetworkEngine extends NetworkEngine {
         if (map is! Map || !map.containsKey(proxyOutbound)) {
           throw const FormatException('missing proxy outbound');
         }
+        if (alternatives.isNotEmpty &&
+            map[proxyOutbound]['now'] != firstOnlineMember) {
+          throw const FormatException('unexpected initial selection');
+        }
       } catch (error) {
         throw EngineFailure(
           '内核配置缺少个人服务器出口。',
@@ -805,53 +927,13 @@ class WindowsNetworkEngine extends NetworkEngine {
 
     int? latency;
     if (plan.needsServer) {
-      _check(intent);
-      _exitProbeControl = control;
-      try {
-        latency = await control.proxyDelay(
-          proxyOutbound,
-          url: healthUri!,
-          timeout: exitProbeTimeout,
-        );
-      } on ControlApiException catch (error) {
-        _check(intent);
-        _throwIfExited(handle);
-        final timedOut =
-            error.statusCode == 408 ||
-            error.statusCode == 504 ||
-            error.message.toLowerCase().contains('timeout');
-        throw EngineFailure(
-          timedOut ? '验证个人服务器出口超时，请重试。' : '无法通过个人服务器出口访问验证目标，请检查服务器、密钥和端点。',
-          code: timedOut
-              ? FailureCode.exitTimeout
-              : FailureCode.exitUnreachable,
-          step: FailureStep.verifyExit,
-          retryable: true,
-          cause: error,
-        );
-      } on TimeoutException catch (error) {
-        _check(intent);
-        _throwIfExited(handle);
-        throw EngineFailure(
-          '验证个人服务器出口超时，请重试。',
-          code: FailureCode.exitTimeout,
-          step: FailureStep.verifyExit,
-          retryable: true,
-          cause: error,
-        );
-      } catch (error) {
-        _check(intent);
-        _throwIfExited(handle);
-        throw EngineFailure(
-          '无法验证个人服务器出口。',
-          code: FailureCode.exitUnreachable,
-          step: FailureStep.verifyExit,
-          retryable: true,
-          cause: error,
-        );
-      } finally {
-        _exitProbeControl = null;
-      }
+      latency = await _verifyActivationExit(
+        plan,
+        control,
+        healthUri!,
+        handle,
+        intent,
+      );
       _check(intent);
       _throwIfExited(handle);
     }
@@ -925,6 +1007,8 @@ class WindowsNetworkEngine extends NetworkEngine {
     _lastTxTotal = 0;
     _lastSampleAt = kernelStartedAt;
     _runningHealthUri = healthUri;
+    _onlineExits = alternatives.isEmpty ? const {} : exits;
+    _selectionUncertain = false;
     _streamId = _randomToken(12);
     _sampleSequence = 0;
     _connRx.clear();
@@ -943,6 +1027,25 @@ class WindowsNetworkEngine extends NetworkEngine {
         streamId: _streamId,
       ),
     );
+  }
+
+  Uri _healthUri(ServerProfile profile) {
+    profile.parsedEndpoint;
+    final uri = Uri.parse(profile.healthCheckUrl ?? defaultHealthCheckUrl);
+    if ((uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      throw const FormatException('invalid health check URL');
+    }
+    return uri;
+  }
+
+  Future<String> _readKey(ServerProfile profile) async {
+    final raw = await keyStore.resolve(profile.keyRef);
+    try {
+      if (raw.length != 32) throw const KeyStoreException('设备密钥长度无效');
+      return base64.encode(raw);
+    } finally {
+      raw.fillRange(0, raw.length, 0);
+    }
   }
 
   Future<void> _removeIntakes(
@@ -1034,6 +1137,139 @@ class WindowsNetworkEngine extends NetworkEngine {
         streamId: _streamId,
         intakeWarning: warning,
       ),
+    );
+  }
+
+  // Use one monotonic budget for both probes, including the control channel
+  // and pause. A retry never restarts the kernel or changes the chosen exit.
+  Future<int> _verifyActivationExit(
+    SessionPlan plan,
+    ControlClient control,
+    Uri uri,
+    CoreProcessHandle handle,
+    int intent,
+  ) async {
+    final clock = Stopwatch()..start();
+    final cancelled = _activationCancelled = Completer<void>();
+    final interrupted = Future.any<void>([
+      cancelled.future,
+      handle.exitCode.then<void>((_) {}),
+    ]);
+    const pause = Duration(milliseconds: 150);
+    void publish(int attempt, {FailureCode? failure, int? status}) {
+      if (_events.isClosed) return;
+      _events.add(
+        EngineProbeEvent(
+          sessionId: plan.sessionId,
+          revision: plan.revision,
+          attempt: attempt,
+          elapsedMs: clock.elapsedMilliseconds,
+          failure: failure,
+          status: status,
+        ),
+      );
+    }
+
+    try {
+      for (var attempt = 1; ; attempt++) {
+        _check(intent);
+        _throwIfExited(handle);
+        final remaining = exitProbeTimeout - clock.elapsed;
+        final allowance = attempt == 1 ? remaining * (2 / 3) : remaining;
+        try {
+          if (allowance.inMilliseconds < 1) throw TimeoutException('exit');
+          final delay = await Future.any<int?>([
+            control.proxyDelay(proxyOutbound, url: uri, timeout: allowance),
+            interrupted.then<int?>((_) => null),
+          ]).timeout(remaining);
+          _check(intent);
+          _throwIfExited(handle);
+          if (delay == null) throw _startFailure(handle);
+          if (clock.elapsed > exitProbeTimeout) throw TimeoutException('exit');
+          publish(attempt);
+          _recordLog(
+            'activation_exit attempt=$attempt elapsed_ms=${clock.elapsedMilliseconds} result=ok',
+          );
+          return delay;
+        } on _AttemptAborted {
+          rethrow;
+        } on EngineFailure {
+          rethrow;
+        } catch (error) {
+          _check(intent);
+          _throwIfExited(handle);
+          final failure = _activationFailure(error);
+          publish(
+            attempt,
+            failure: failure.code,
+            status: error is ControlApiException ? error.statusCode : null,
+          );
+          final retry =
+              attempt == 1 &&
+              failure.retryable &&
+              failure.code != FailureCode.networkLost &&
+              exitProbeTimeout - clock.elapsed > pause;
+          final source = switch (error) {
+            ControlApiException() => 'api_${error.statusCode}',
+            TimeoutException() => 'control_timeout',
+            SocketException() => 'socket_${error.osError?.errorCode ?? 0}',
+            HttpException() => 'http',
+            FormatException() => 'invalid_response',
+            _ => 'unknown',
+          };
+          _recordLog(
+            'activation_exit attempt=$attempt elapsed_ms=${clock.elapsedMilliseconds} '
+            'result=${failure.code.id} source=$source retry=$retry',
+          );
+          if (!retry) throw failure;
+          await interrupted.timeout(pause, onTimeout: () {});
+        }
+      }
+    } finally {
+      _activationCancelled = null;
+    }
+  }
+
+  EngineFailure _activationFailure(Object error) {
+    // Error bodies and transport exceptions can contain the probe URL. Keep
+    // only the fixed classification and numeric status in diagnostics.
+    final status = error is ControlApiException ? error.statusCode : null;
+    final (code, message, retryable) = switch (error) {
+      ControlApiException(statusCode: 401 || 403) => (
+        FailureCode.permissionDenied,
+        '本机内核控制接口拒绝授权，请检查运行环境。',
+        false,
+      ),
+      ControlApiException(statusCode: < 500 && != 408) || FormatException() => (
+        FailureCode.configInvalid,
+        '出口验证请求或内核响应无效，请检查配置。',
+        false,
+      ),
+      SocketException(osError: OSError(errorCode: 10050 || 10051)) => (
+        FailureCode.networkLost,
+        '网络连接已断开。',
+        true,
+      ),
+      TimeoutException() || ControlApiException(statusCode: 408 || 504) => (
+        FailureCode.exitTimeout,
+        '验证个人服务器出口超时，请检查网络和设备授权。',
+        true,
+      ),
+      ControlApiException()
+          when error.message.toLowerCase().contains('timeout') =>
+        (FailureCode.exitTimeout, '验证个人服务器出口超时，请检查网络和设备授权。', true),
+      _ => (
+        FailureCode.exitUnreachable,
+        '无法通过个人服务器出口访问验证目标，请检查服务器、密钥和端点。',
+        status != null || error is SocketException || error is HttpException,
+      ),
+    };
+    return EngineFailure(
+      message,
+      code: code,
+      step: FailureStep.verifyExit,
+      retryable: retryable,
+      cause: status == null ? code.id : ControlApiException(status, code.id),
     );
   }
 
@@ -1326,7 +1562,9 @@ class WindowsNetworkEngine extends NetworkEngine {
         if (dTx > 0) appTx[app] = (appTx[app] ?? 0) + dTx;
         final chains = item['chains'];
         final outbound = chains is List && chains.isNotEmpty
-            ? '${chains.first}'
+            ? (chains.contains(proxyOutbound)
+                  ? proxyOutbound
+                  : '${chains.first}')
             : '未知出口';
         final host = '${metadata['host'] ?? ''}';
         final destination =
@@ -1465,6 +1703,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     _ready = null;
     _runningPlan = null;
     _runningHealthUri = null;
+    _onlineExits = const {};
     _streamId = '';
     _sampleSequence = 0;
     _connRx.clear();
@@ -1472,6 +1711,7 @@ class WindowsNetworkEngine extends NetworkEngine {
     _control = null;
     final handle = _handle;
     _handle = null;
+    _secretsToRedact = const {};
     final record = _activeRecord;
     _activeRecord = null;
     if (record == null) return _lastCleanupReport;

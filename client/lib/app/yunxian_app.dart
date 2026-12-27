@@ -275,7 +275,7 @@ class _ShellState extends ConsumerState<_Shell> with WindowListener {
                             child: SingleChildScrollView(
                               key: PageStorageKey(_labels[index]),
                               padding: index == 0
-                                  ? const EdgeInsets.only(bottom: 20)
+                                  ? const EdgeInsets.only(bottom: 14)
                                   : EdgeInsets.fromLTRB(inset, 26, inset, 24),
                               child: page,
                             ),

@@ -2,9 +2,9 @@ import 'server.dart';
 
 /// How the client chooses among multiple user-owned servers.
 enum ServerSelectionMode {
-  manual('手动切换', '始终使用手动指定的服务器，不自动切换'),
-  auto('自动择优', '优先使用延迟较低的可用服务器，短暂波动不频繁切换'),
-  failover('故障转移', '优先使用手动指定的服务器，故障时自动切换到其他可用服务器');
+  manual('手动切换', '只使用手动指定的服务器。失联后按自动重连设置处理，不自动切换。'),
+  auto('自动择优', '当前出口失联，或同一台服务器连续两轮延迟比当前低至少 20% 且相差至少 15 ms 时，切换到延迟最低的可用服务器。'),
+  failover('故障转移', '首选服务器失联时切换到备用服务器。首选服务器连续两轮可用后自动切回。');
 
   const ServerSelectionMode(this.label, this.description);
 

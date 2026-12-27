@@ -74,6 +74,15 @@ class ControlClient {
 
   Future<Map<String, dynamic>> proxies() => _request('GET', '/proxies');
 
+  Future<void> selectMember(String group, String member) async {
+    await _request('PUT', '/proxies/$group', body: {'name': member});
+  }
+
+  Future<String?> selectedMember(String group) async {
+    final result = await _request('GET', '/proxies/$group');
+    return result['now'] as String?;
+  }
+
   Future<Map<String, dynamic>> rules() => _request('GET', '/rules');
 
   Future<Map<String, dynamic>> connections() => _request('GET', '/connections');

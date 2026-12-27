@@ -1,9 +1,40 @@
 import 'dart:convert';
+import 'dart:io';
 
 import '../../domain/routing.dart';
 import '../../domain/rules.dart';
 import '../../domain/server.dart';
 import '../../domain/session.dart';
+
+const firstOnlineMember = 'YX-ROUTE-1';
+
+/// A malformed member could prevent the kernel loading every other peer.
+/// Check each entry separately before including it in a shared config.
+void validateWireGuardMember(ServerProfile profile) {
+  bool validPrefix(String text, {bool address = false}) {
+    final parts = text.split('/');
+    final ip = InternetAddress.tryParse(parts.first);
+    if (ip == null) return false;
+    if (address && parts.length == 1) return true;
+    final bits = parts.length == 2 ? int.tryParse(parts.last) : null;
+    return bits != null &&
+        bits >= 0 &&
+        bits <= (ip.type == InternetAddressType.IPv4 ? 32 : 128);
+  }
+
+  profile.parsedEndpoint;
+  if (base64.decode(profile.publicKey).length != 32 ||
+      profile.addresses.isEmpty ||
+      !profile.addresses.every((value) => validPrefix(value, address: true)) ||
+      profile.allowedRoutes.isEmpty ||
+      !profile.allowedRoutes.every(validPrefix) ||
+      profile.mtu <= 0 ||
+      profile.mtu > 65535 ||
+      profile.persistentKeepalive < 0 ||
+      profile.persistentKeepalive > 65535) {
+    throw const FormatException('invalid WireGuard member');
+  }
+}
 
 /// Builds the complete Mihomo configuration. The returned text contains
 /// secrets when [privateKeyBase64] / [controllerSecret] are real values; never
@@ -15,6 +46,7 @@ String buildMihomoConfig({
   required int mixedPort,
   required int controllerPort,
   required String controllerSecret,
+  List<ProbeProxyEntry> alternatives = const [],
   Map<String, String> hosts = const {},
   String logLevel = 'info',
   PolicyRuleSet? rules,
@@ -120,19 +152,17 @@ String buildMihomoConfig({
       line('  ${q(entry.key)}: ${q(entry.value)}');
     }
   }
-  if (needsServer) {
-    final serverProfile = server!;
+  void renderExit(String name, ServerProfile serverProfile, String key) {
     final endpoint = serverProfile.parsedEndpoint;
     final v4 = _firstAddress(serverProfile.addresses, ipv6: false);
     final v6 = _firstAddress(serverProfile.addresses, ipv6: true);
-    line('proxies:');
-    line('  - name: ${q(proxyOutbound)}');
+    line('  - name: ${q(name)}');
     line('    type: wireguard');
     line('    server: ${q(endpoint.host)}');
     line('    port: ${endpoint.port}');
     if (v4 != null) line('    ip: ${q(v4)}');
     if (v6 != null) line('    ipv6: ${q(v6)}');
-    line('    private-key: ${q(privateKeyBase64!)}');
+    line('    private-key: ${q(key)}');
     line('    public-key: ${q(serverProfile.publicKey)}');
     line('    allowed-ips:');
     for (final route in serverProfile.allowedRoutes) {
@@ -142,6 +172,27 @@ String buildMihomoConfig({
     line('    mtu: ${serverProfile.mtu}');
     line('    persistent-keepalive: ${serverProfile.persistentKeepalive}');
     line('    remote-dns-resolve: false');
+  }
+
+  if (needsServer) {
+    line('proxies:');
+    if (plan.automaticSelection && alternatives.isNotEmpty) {
+      renderExit(firstOnlineMember, server!, privateKeyBase64!);
+      for (final entry in alternatives) {
+        renderExit(entry.name, entry.server, entry.privateKeyBase64);
+      }
+      // Rules always target the same group. Selection is session-local.
+      line('proxy-groups:');
+      line('  - name: ${q(proxyOutbound)}');
+      line('    type: select');
+      line('    proxies:');
+      line('      - ${q(firstOnlineMember)}');
+      for (final entry in alternatives) {
+        line('      - ${q(entry.name)}');
+      }
+    } else {
+      renderExit(proxyOutbound, server!, privateKeyBase64!);
+    }
   }
   line('rules:');
   for (final rule in buildKernelRules(

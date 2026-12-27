@@ -11,6 +11,7 @@ import '../../application/server_ports.dart';
 import '../../application/session_controller.dart';
 import '../../domain/server.dart';
 import '../../domain/server_selection.dart';
+import '../../infrastructure/storage/server_repository.dart';
 import '../../infrastructure/windows/windows_network_engine.dart';
 import '../../widgets/controls.dart';
 
@@ -63,6 +64,66 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
       }
     });
     if (success && current == null && mounted) await _showDeviceKey(saved);
+  }
+
+  Future<void> _delete(ServerProfile profile) async {
+    final pool = ref.read(serverCoordinatorProvider);
+    final remaining = pool.profiles.where((item) => item.id != profile.id);
+    final shared = remaining.any(
+      (item) => item.keyRef.toLowerCase() == profile.keyRef.toLowerCase(),
+    );
+    final next = remaining.firstOrNull;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('删除服务器'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Text(
+              [
+                '从本机删除「${profile.label}」的资料？\n${profile.endpoint}',
+                shared ? '其他服务器仍在使用这把设备密钥，云弦会保留它。' : '这台服务器的本机设备密钥也会删除。',
+                if (next == null)
+                  '这是最后一台服务器。删除后需重新添加服务器才能使用默认或全局模式。'
+                else if (pool.selectedId != next.id)
+                  '删除后将选中「${next.label}」。',
+                '已导出的备份不受影响。如需撤销设备授权，请在服务器端移除对应的 WireGuard 公钥。',
+              ].join('\n\n'),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialog).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    late final ServerRemoval result;
+    final success = await _change(() async {
+      result = await widget.engine.servers.remove(
+        profile.id,
+        expectedProfiles: pool.profiles,
+        keyStore: widget.engine.keyStore,
+      );
+    });
+    if (!mounted || !success) return;
+    _notice(switch (result) {
+      ServerRemoval.keyRetained => '已删除服务器资料，保留了共享的设备密钥。',
+      ServerRemoval.keyRemoved => '已删除本机服务器资料和设备密钥。',
+      ServerRemoval.keyCleanupFailed => '服务器资料已删除，但设备密钥未能清理。请检查本机数据目录权限。',
+    });
   }
 
   Future<bool> _change(Future<void> Function() change) async {
@@ -178,16 +239,19 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
                         child: Text(pool.probing ? '正在测试延迟…' : '测试全部延迟'),
                       ),
                     if (!editable && !_busy && !pool.busy)
-                      const Detail('断开连接后可修改、切换或测试服务器。'),
+                      const Detail('断开连接后可修改、删除、切换或测试服务器。'),
                   ],
                 ),
                 if (pool.multiServer) ...[
                   const SizedBox(height: 14),
-                  Text('服务器选择', style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 4),
                   Row(
                     children: [
-                      Flexible(child: Detail(pool.mode.description)),
+                      Expanded(
+                        child: Text(
+                          '服务器选择',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
                       const SizedBox(width: 16),
                       Picker<ServerSelectionMode>(
                         label: '服务器选择方式',
@@ -200,10 +264,21 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 4),
+                  Detail(pool.mode.description),
                 ] else if (profiles.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  const Detail('单机显示可用性与延迟；添加第二台服务器后可手动切换、自动择优或故障转移。'),
+                  const Detail('单机显示可用性与延迟，失联后按自动重连设置处理。添加第二台服务器后可选择切换方式。'),
                 ],
+                if (profiles.isNotEmpty)
+                  Detail(
+                    [
+                      '连接后每轮检查间隔 30 秒，当前出口连续两次检查失败视为失联。直连时暂停检查。',
+                      if (pool.multiServer &&
+                          pool.mode != ServerSelectionMode.manual)
+                        '在线切换主要影响新连接。',
+                    ].join(),
+                  ),
                 if (pool.message != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
@@ -289,6 +364,17 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
                                     : '限量测速',
                               ),
                             ),
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                foregroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .error,
+                              ),
+                              onPressed: editable
+                                  ? () => _delete(profile)
+                                  : null,
+                              child: const Text('删除'),
+                            ),
                           ],
                         ),
                         if (pool.speedTest case final result?
@@ -308,14 +394,21 @@ class _ServerSettingsPageState extends ConsumerState<ServerSettingsPage> {
 }
 
 String _healthText(ServerHealth? health, bool probing) {
-  if (probing) return '正在测试延迟…';
-  if (health == null) return '尚未测试延迟';
-  if (!health.reachable) {
-    final detail = health.detail;
-    return detail == null || detail.isEmpty ? '不可用' : '不可用：$detail';
-  }
-  final latency = health.latencyMs;
-  return latency == null ? '可用' : '可用 · 延迟 $latency ms';
+  final checked = health?.probedAt?.toLocal().toString().split('.').first;
+  return [
+    if (probing)
+      '正在测试延迟…'
+    else if (health == null)
+      '尚未测试延迟'
+    else if (!health.reachable) ...[
+      '不可用',
+      if (health.detail?.isNotEmpty == true) health.detail!,
+    ] else ...[
+      '可用',
+      if (health.latencyMs case final latency?) '延迟 $latency ms',
+    ],
+    if (checked != null) '最近检查 $checked',
+  ].join(' · ');
 }
 
 String _speedText(SpeedTestResult result) {

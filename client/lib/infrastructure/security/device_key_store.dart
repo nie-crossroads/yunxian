@@ -127,10 +127,13 @@ class FileDeviceKeyStore {
   Future<void> revoke(String keyRef) async {
     final file = _file(keyRef);
     try {
-      if (await file.exists()) {
-        await file.writeAsBytes(List<int>.filled(64, 0), flush: true);
-        await file.delete();
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return;
+      if (type != FileSystemEntityType.file) {
+        throw const KeyStoreException('设备密钥路径异常，未执行清理');
       }
+      await file.writeAsBytes(List<int>.filled(64, 0), flush: true);
+      await file.delete();
     } on FileSystemException {
       throw const KeyStoreException('无法撤销设备密钥');
     }

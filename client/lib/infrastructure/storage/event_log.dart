@@ -23,6 +23,8 @@ enum RuntimeEvent {
   publicIp,
   quota,
   exitProbe,
+  healthCheck,
+  serverSwitch,
 }
 
 enum Outcome {
@@ -55,6 +57,8 @@ class EventLog {
     SystemSignalKind? signal,
     int? attempt,
     int? threshold,
+    int? elapsedMs,
+    int? status,
   }) {
     final target = file;
     if (target == null) return;
@@ -68,6 +72,9 @@ class EventLog {
       if (failure != null) failure.id,
       if (step != null) step.id,
       if (threshold != null) 'threshold=$threshold%',
+      if (elapsedMs != null && elapsedMs >= 0 && elapsedMs < 1000000)
+        'elapsed_ms=$elapsedMs',
+      if (status != null && status >= 100 && status < 600) 'status=$status',
     ].join(' ');
     _pending = _pending.then((_) async {
       try {
@@ -100,7 +107,9 @@ class EventLog {
     r'(?: attempt=[1-9]\d{0,8})?'
     '(?: (?:${FailureCode.values.map((e) => e.id).join('|')}))?'
     '(?: (?:${FailureStep.values.map((e) => e.id).join('|')}))?'
-    r'(?: threshold=(?:80|100)%)?$',
+    r'(?: threshold=(?:80|100)%)?'
+    r'(?: elapsed_ms=\d{1,6})?'
+    r'(?: status=[1-5]\d\d)?$',
   );
 
   static bool _isSafe(String line) {

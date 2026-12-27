@@ -102,6 +102,7 @@ class ServerPoolState {
 
 class ServerCoordinator extends Notifier<ServerPoolState> {
   final ServerSelector _selector = ServerSelector();
+  final ServerSelector _onlineSelector = ServerSelector();
   bool _disposed = false;
   Future<void>? _inFlight;
 
@@ -149,23 +150,14 @@ class ServerCoordinator extends Notifier<ServerPoolState> {
     try {
       final profiles = await catalog.list();
       if (_disposed) return;
-      if (profiles.isEmpty) {
-        _selector.reset();
-        state = state.copyWith(
-          profiles: const [],
-          health: const {},
-          selectedId: null,
-          loaded: true,
-        );
-        return;
-      }
-      final preferred = profiles.first.id;
+      final preferred = profiles.firstOrNull?.id;
       _selector.reset(preferred);
       state = state.copyWith(
         profiles: profiles,
         speedTest: null,
         health: const {},
         selectedId: preferred,
+        message: null,
         loaded: true,
       );
     } catch (error) {
@@ -232,6 +224,45 @@ class ServerCoordinator extends Notifier<ServerPoolState> {
   bool get supportsAutomaticSwitch =>
       state.profiles.length >= 2 && state.mode != ServerSelectionMode.manual;
 
+  void resetOnlineChecks() => _onlineSelector.reset();
+
+  /// Collect a single complete round. Offline measurements never vote in
+  /// online decisions. Only reportActivated publishes a confirmed switch.
+  String? recordOnlineRound({
+    required String activeId,
+    required List<ServerProbeResult> results,
+    required bool confirmedFailure,
+  }) {
+    if (_disposed || state.profileById(activeId) == null) return null;
+    final health = _applyProbeResults(results, state.profiles);
+    state = state.copyWith(health: health);
+    if (!supportsAutomaticSwitch) return null;
+    final fresh = {
+      for (final result in results)
+        if (health.containsKey(result.serverId))
+          result.serverId: health[result.serverId]!,
+    };
+    if (!confirmedFailure && fresh[activeId]?.measured != true) {
+      resetOnlineChecks();
+      return null;
+    }
+    if (_onlineSelector.currentId != activeId) _onlineSelector.reset(activeId);
+    final next = _onlineSelector.choose(
+      profiles: state.profiles,
+      mode: state.mode,
+      preferredId: state.preferredId,
+      health: fresh,
+      exclude: confirmedFailure
+          ? {
+              for (final p in state.profiles)
+                if (fresh[p.id]?.measured != true) p.id,
+            }
+          : const {},
+    );
+    if (next == activeId || fresh[next]?.measured != true) return null;
+    return next;
+  }
+
   String? selectAfterFailure({
     required String failedId,
     Set<String> excluded = const {},
@@ -281,6 +312,7 @@ class ServerCoordinator extends Notifier<ServerPoolState> {
       ),
     };
     _selector.reset(serverId);
+    resetOnlineChecks();
     state = state.copyWith(health: health, selectedId: serverId, message: null);
   }
 

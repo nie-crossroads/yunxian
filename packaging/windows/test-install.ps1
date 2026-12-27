@@ -271,6 +271,11 @@ try {
         Confirm-ProfileLaunch 'upgrade with existing data'
         Confirm-Data 'first launch after upgrade'
         $prefsPath = "$profileDir\shared_preferences.json"
+        $inputs['shared_preferences.json'] = $inputs['shared_preferences.json'].TrimEnd('}') +
+            ',"flutter.tun":true,"flutter.proxy":false,"flutter.mode":"global","flutter.lanPreference":false}'
+        [IO.File]::WriteAllText($prefsPath, $inputs['shared_preferences.json'])
+        Confirm-ProfileLaunch 'saved manual intakes without login auto-connect'
+        Confirm-Data 'launch with saved manual intakes'
         $badPrefs = '{"flutter.retentionDays":"90","flutter.dark":"false"}'
         [IO.File]::WriteAllText($prefsPath, $badPrefs)
         [IO.File]::WriteAllText("$profileDir\usage.json.bak", $inputs['usage.json'])

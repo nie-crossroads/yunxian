@@ -8,6 +8,7 @@ import '../../domain/server.dart';
 import '../security/device_key_store.dart';
 import 'control_client.dart';
 import 'core_locator.dart';
+import 'loopback_ports.dart';
 import 'mihomo_config.dart';
 import 'mihomo_process.dart';
 
@@ -76,14 +77,14 @@ class MihomoServerProber implements ServerProber {
        _clientFactory =
            clientFactory ??
            ((port, secret) => ControlClient(port: port, secret: secret)),
-       _portAllocator = portAllocator ?? _ephemeralLoopbackPort;
+       _ports = LoopbackPorts(portAllocator);
 
   final AppPaths paths;
   final CoreLocator locator;
   final CoreProcessLauncher launcher;
   final FileDeviceKeyStore keyStore;
   final ProbeClientFactory _clientFactory;
-  final Future<int> Function() _portAllocator;
+  final LoopbackPorts _ports;
   final Duration startupTimeout;
   final String speedTestUrl;
 
@@ -113,15 +114,8 @@ class MihomoServerProber implements ServerProber {
     return completer.future;
   }
 
-  static Future<int> _ephemeralLoopbackPort() async {
-    final socket = await ServerSocket.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-      shared: false,
-    );
-    final port = socket.port;
-    await socket.close();
-    return port;
+  void _checkOpen() {
+    if (_closed) throw StateError('探测已停止');
   }
 
   static String _randomToken(int bytes) {
@@ -171,7 +165,7 @@ class MihomoServerProber implements ServerProber {
       for (var index = 0; index < profiles.length; index++) {
         final profile = profiles[index];
         try {
-          profile.parsedEndpoint;
+          validateWireGuardMember(profile);
           _healthUri(profile);
           final raw = await keyStore.resolve(profile.keyRef);
           entries.add(
@@ -201,7 +195,7 @@ class MihomoServerProber implements ServerProber {
       if (entries.isNotEmpty) {
         _ProbeKernel? kernel;
         try {
-          final ports = await _allocatePorts();
+          final ports = await _ports.reserve(check: _checkOpen);
           final secret = _randomToken(24);
           final runtime = File(
             '${paths.runtimeDir.path}${Platform.pathSeparator}'
@@ -258,6 +252,7 @@ class MihomoServerProber implements ServerProber {
             );
           }
         } finally {
+          await _ports.release();
           await kernel?.stop();
         }
       }
@@ -287,7 +282,7 @@ class MihomoServerProber implements ServerProber {
       }
       final ProbeProxyEntry entry;
       try {
-        profile.parsedEndpoint;
+        validateWireGuardMember(profile);
         _healthUri(profile);
         final raw = await keyStore.resolve(profile.keyRef);
         entry = ProbeProxyEntry(
@@ -303,7 +298,7 @@ class MihomoServerProber implements ServerProber {
       _ProbeKernel? kernel;
       HttpClient? client;
       try {
-        final ports = await _allocatePorts();
+        final ports = await _ports.reserve(check: _checkOpen);
         final secret = _randomToken(24);
         final runtime = File(
           '${paths.runtimeDir.path}${Platform.pathSeparator}'
@@ -359,19 +354,11 @@ class MihomoServerProber implements ServerProber {
       } catch (_) {
         return SpeedTestResult.failure(profile.id, '测速失败，请检查服务器可用性和网络');
       } finally {
+        await _ports.release();
         client?.close(force: true);
         await kernel?.stop();
       }
     });
-  }
-
-  Future<({int mixed, int controller})> _allocatePorts() async {
-    final mixed = await _portAllocator();
-    var controller = await _portAllocator();
-    while (controller == mixed) {
-      controller = await _portAllocator();
-    }
-    return (mixed: mixed, controller: controller);
   }
 
   Future<_ProbeKernel> _startKernel({
@@ -393,8 +380,10 @@ class MihomoServerProber implements ServerProber {
     ControlClient? control;
     var exited = false;
     try {
-      if (_closed) throw StateError('探测已停止');
+      _checkOpen();
       await runtime.writeAsString(config, flush: true);
+      await _ports.release();
+      _checkOpen();
       handle = await launcher.start(
         executable: locator.binary.path,
         arguments: ['-d', paths.homeDir.path, '-f', runtime.path],

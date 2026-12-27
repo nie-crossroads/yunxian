@@ -159,7 +159,9 @@ class UsageController extends Notifier<UsageUiState> {
     state = state.copyWith(connections: const [], revision: state.revision + 1);
   }
 
-  void recordTraffic(EngineTrafficEvent event) {
+  /// Session totals and history must accept the same samples, including
+  /// when history retention is disabled.
+  bool recordTraffic(EngineTrafficEvent event) {
     final timestamp = event.sampledAt;
     final start = event.startedAt;
     if (event.streamId.isEmpty || timestamp == null || start == null) {
@@ -167,7 +169,7 @@ class UsageController extends Notifier<UsageUiState> {
         connections: event.connections,
         revision: state.revision + 1,
       );
-      return;
+      return true;
     }
     final result = state.ledger.record(
       streamId: event.streamId,
@@ -178,7 +180,8 @@ class UsageController extends Notifier<UsageUiState> {
       txBytes: event.txDelta,
       appDeltas: event.appDeltas,
     );
-    if (result.accepted && state.retentionDays > 0) {
+    if (!result.accepted) return false;
+    if (state.retentionDays > 0) {
       final today = state.ledger.todayKey();
       if (_retentionDate != today) {
         _retentionDate = today;
@@ -192,6 +195,7 @@ class UsageController extends Notifier<UsageUiState> {
       connections: event.connections,
       revision: state.revision + 1,
     );
+    return true;
   }
 
   void clearConnections() {

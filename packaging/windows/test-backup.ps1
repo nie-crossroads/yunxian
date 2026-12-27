@@ -55,7 +55,7 @@ try {
     $public = [Convert]::ToBase64String([byte[]](1..32))
     $servers = '{"schema":1,"servers":[{"id":"lab","label":"Synthetic profile","endpoint":"example.invalid:51820","publicKey":"' + $public + '","deviceId":"test","keyRef":"device-test","addresses":["192.0.2.1/32","2001:db8::2/128"],"allowedRoutes":["0.0.0.0/0","::/0"],"healthCheckUrl":"https://example.invalid/status","mtu":1420,"persistentKeepalive":15}]}'
     $rules = '{"schema":1,"version":7,"rules":[{"id":"sample","kind":"domain","target":"website.invalid","action":"direct","enabled":true},{"id":"app","kind":"app","target":"sample.exe","action":"default"},{"id":"keyword","kind":"domain","target":"internal","match":"keyword","action":"server"}]}'
-    $prefs = '{"flutter.dark":true,"flutter.serverSelection":"auto","flutter.autoReconnect":false,"flutter.monthlyQuotaGB":25,"flutter.retentionDays":0,"flutter.loginAutoConnect":true,"extra":"excluded"}'
+    $prefs = '{"flutter.dark":true,"flutter.serverSelection":"auto","flutter.autoReconnect":false,"flutter.monthlyQuotaGB":25,"flutter.retentionDays":0,"flutter.loginAutoConnect":true,"flutter.tun":true,"flutter.proxy":false,"flutter.mode":"global","flutter.lanPreference":false,"extra":"excluded"}'
     Write-TestData 'servers.json' $servers
     Write-TestData 'rules.json' $rules
     Write-TestData 'shared_preferences.json' $prefs
@@ -66,6 +66,12 @@ try {
     Write-TestData 'keys\device-test.key' 'malformed'
     Invoke-BackupTool backup $file 1 'unencrypted key refused'
     [IO.File]::WriteAllBytes("$source\keys\device-test.key", (New-TestKey))
+    # Use a valid key so a missing dependency cannot mask preference errors.
+    Write-TestData 'shared_preferences.json' ($prefs.Replace('"global"', '"invalid"'))
+    Invoke-BackupTool backup $file 1 'invalid routing mode refused'
+    Write-TestData 'shared_preferences.json' ($prefs.Replace('"flutter.tun":true', '"flutter.tun":"true"'))
+    Invoke-BackupTool backup $file 1 'invalid intake flag refused'
+    Write-TestData 'shared_preferences.json' $prefs
     Write-TestData 'servers.json' ($servers.Replace('device-test', '..\..\outside'.Replace('\','\\')))
     Invoke-BackupTool backup $file 1 'key path escape refused'
     $badServers = [ordered]@{
@@ -106,12 +112,17 @@ try {
     Assert-BackupResult ([IO.File]::ReadAllText("$source\rules.json") -ceq '{') 'export does not modify damaged source'
     Remove-Item -LiteralPath "$source\rules.json.bak"
     Write-TestData 'rules.json' $rules
-    if ($LegacyBackupExe) {
-        $legacy = Join-Path $run 'legacy.yxbak'
-        $current = $BackupExe
-        $BackupExe = (Resolve-Path -LiteralPath $LegacyBackupExe).Path
-        try { Invoke-BackupTool backup $legacy 0 'previous version backup' }
-        finally { $BackupExe = $current }
+    # Since 0.6.3 even the baseline tool exports all four manual settings
+    # when present. Model older profiles by omitting those keys at the source.
+    $legacy = Join-Path $run 'legacy.yxbak'
+    $current = $BackupExe
+    try {
+        if ($LegacyBackupExe) { $BackupExe = (Resolve-Path -LiteralPath $LegacyBackupExe).Path }
+        Write-TestData 'shared_preferences.json' '{"flutter.dark":true,"flutter.serverSelection":"failover"}'
+        Invoke-BackupTool backup $legacy 0 'export profile without manual intake or routing settings'
+    } finally {
+        $BackupExe = $current
+        Write-TestData 'shared_preferences.json' $prefs
     }
     Assert-BackupResult (!(Test-Path -LiteralPath $file)) 'failed exports did not create a file'
     Invoke-BackupTool backup $file 0 'export protected archive'
@@ -161,10 +172,16 @@ try {
         !(Test-Path -LiteralPath "$target\keys\device-test.key")) 'changes rolled back'
     Invoke-BackupTool restore $recovered 0 'restore from fallback'
     Assert-BackupResult ([IO.File]::ReadAllText("$target\rules.json") -ceq $rules) 'recovered rules match the valid generation'
-    if ($LegacyBackupExe) {
-        Invoke-BackupTool restore $legacy 0 'restore valid previous archive'
-        Assert-BackupResult ([IO.File]::ReadAllText("$target\servers.json") -ceq $servers) 'previous catalog restored'
-    }
+    $manual = '{"flutter.tun":false,"flutter.mode":"direct","flutter.proxy":true,"flutter.lanPreference":true}'
+    Write-TestData 'shared_preferences.json' $manual
+    Write-TestData 'servers.json' '{"schema":1,"servers":[]}'
+    Invoke-BackupTool restore $legacy 0 'restore archive without manual intake or routing settings'
+    Assert-BackupResult ([IO.File]::ReadAllText("$target\servers.json") -ceq $servers) 'previous catalog restored'
+    $merged = [IO.File]::ReadAllText("$target\shared_preferences.json") | ConvertFrom-Json
+    Assert-BackupResult ($merged.'flutter.dark' -and $merged.'flutter.serverSelection' -ceq 'failover') 'legacy archive restores present preferences'
+    Assert-BackupResult ($merged.'flutter.mode' -ceq 'direct' -and $merged.'flutter.proxy' -and
+        !$merged.'flutter.tun' -and $merged.'flutter.lanPreference') 'legacy archive leaves missing preferences intact'
+    Write-TestData 'shared_preferences.json' $originalPrefs
     Invoke-BackupTool restore $file 0 'restore in second isolated directory'
     Assert-BackupResult (([IO.File]::ReadAllText("$target\servers.json") -ceq $servers) -and
         ([IO.File]::ReadAllText("$target\rules.json") -ceq $rules) -and
@@ -172,6 +189,8 @@ try {
     Assert-BackupResult ((Get-FileHash -LiteralPath "$source\keys\device-test.key").Hash -eq
         (Get-FileHash -LiteralPath "$target\keys\device-test.key").Hash) 'encrypted key matches byte for byte'
     $values = [IO.File]::ReadAllText("$target\shared_preferences.json") | ConvertFrom-Json
+    Assert-BackupResult ($values.'flutter.mode' -ceq 'global' -and $values.'flutter.tun' -and
+        $false -eq $values.'flutter.proxy' -and $false -eq $values.'flutter.lanPreference') 'manual intakes and routing restored'
     Assert-BackupResult ($values.'flutter.dark' -and !$values.'flutter.autoReconnect' -and
         $values.'flutter.serverSelection' -eq 'auto' -and $values.'flutter.monthlyQuotaGB' -eq 25 -and
         $values.'flutter.retentionDays' -eq 90 -and !$values.'flutter.loginAutoConnect' -and $values.other -eq 3) 'safe preference merge'

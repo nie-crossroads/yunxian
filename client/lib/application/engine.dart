@@ -12,6 +12,24 @@ sealed class EngineEvent {
   final int revision;
 }
 
+/// A fixed-schema diagnostic for an activation attempt. No URL, exception
+/// text, control response body or server identifier crosses this boundary.
+class EngineProbeEvent extends EngineEvent {
+  const EngineProbeEvent({
+    required super.sessionId,
+    required super.revision,
+    required this.attempt,
+    required this.elapsedMs,
+    this.failure,
+    this.status,
+  });
+
+  final int attempt;
+  final int elapsedMs;
+  final FailureCode? failure;
+  final int? status;
+}
+
 /// Confirms which inputs and mode the kernel actually applied.
 class EngineReadyEvent extends EngineEvent {
   const EngineReadyEvent({
@@ -84,6 +102,20 @@ class EngineLostEvent extends EngineEvent {
   });
 
   final EngineFailure failure;
+}
+
+/// Optional live selection support. All probes share the active kernel, so
+/// a second WireGuard process cannot take over the current peer's endpoint.
+abstract interface class OnlineServerEngine {
+  Future<int> probeAlternative(String id, {required Duration timeout});
+
+  /// True when the new member is confirmed, false if the previous one is
+  /// still selected. An indeterminate route is a session failure.
+  Future<bool> switchServer(
+    String id, {
+    required int revision,
+    required int latencyMs,
+  });
 }
 
 abstract class NetworkEngine {

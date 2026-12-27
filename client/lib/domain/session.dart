@@ -24,8 +24,8 @@ enum SessionPhase {
   final String actionLabel;
 }
 
-/// Instantaneous and session-cumulative traffic reported by the running
-/// kernel. All values are bytes; the UI formats them for display.
+/// The engine reports kernel counters. The session exposes the same shape
+/// with cumulative bytes across all kernels used since the user connected.
 class TrafficSnapshot {
   const TrafficSnapshot({
     this.downBytesPerSecond = 0,
@@ -45,6 +45,9 @@ class TrafficSnapshot {
   final int rxTotal;
   final int txTotal;
 
+  TrafficSnapshot get withoutRates =>
+      TrafficSnapshot(rxTotal: rxTotal, txTotal: txTotal);
+
   bool get isEmpty =>
       downBytesPerSecond == 0 &&
       upBytesPerSecond == 0 &&
@@ -61,6 +64,7 @@ class SessionPlan {
     required this.proxy,
     required this.lan,
     this.serverId,
+    this.automaticSelection = false,
     this.rulesVersion = 0,
   });
 
@@ -73,6 +77,21 @@ class SessionPlan {
 
   /// Chosen server profile. Null is valid only for [RouteMode.direct].
   final String? serverId;
+
+  /// Load alternative exits into this kernel only in a multi-server policy.
+  final bool automaticSelection;
+
+  SessionPlan withServer(String id) => SessionPlan(
+    sessionId: sessionId,
+    revision: revision,
+    mode: mode,
+    tun: tun,
+    proxy: proxy,
+    lan: lan,
+    serverId: id,
+    rulesVersion: rulesVersion,
+    automaticSelection: automaticSelection,
+  );
 
   /// Policy rule set version compiled into the kernel configuration. A change
   /// while connected restarts the kernel with the new rule set.
@@ -89,6 +108,7 @@ class SessionPlan {
     'proxy': proxy,
     'lan': lan,
     if (serverId != null) 'serverId': serverId,
+    if (automaticSelection) 'automaticSelection': true,
     'rulesVersion': rulesVersion,
   };
 }
@@ -132,7 +152,7 @@ class SessionState {
   /// Last cleanup or startup recovery report. May still contain pending items.
   final RecoveryReport? recovery;
 
-  /// Kernel-reported traffic, reset when a session ends.
+  /// Traffic since the start of this session, independent of history retention.
   final TrafficSnapshot traffic;
 
   /// Static diagnostics for the selected engine (null when no engine exists).

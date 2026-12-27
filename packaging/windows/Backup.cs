@@ -368,7 +368,12 @@ internal static class Backup
         foreach (var pair in data.preferences) {
             switch (pair.Key) {
             case "flutter.dark":
+            case "flutter.tun":
+            case "flutter.proxy":
+            case "flutter.lanPreference":
             case "flutter.autoReconnect": Require(pair.Value is bool); break;
+            case "flutter.mode":
+                Require(new[] { "rule", "global", "direct" }.Contains(pair.Value as string)); break;
             case "flutter.serverSelection":
                 Require(new[] { "manual", "auto", "failover" }.Contains(pair.Value as string)); break;
             case "flutter.monthlyQuotaGB":
@@ -389,7 +394,10 @@ internal static class Backup
         foreach (var key in References(data.servers))
             data.keys.Add(key, Convert.ToBase64String(Read(KeyPath(key), 4096)));
         var local = Parse(Optional(prefs) ?? "{}");
-        foreach (string key in new[] { "flutter.dark", "flutter.autoReconnect", "flutter.serverSelection", "flutter.monthlyQuotaGB" })
+        foreach (string key in new[] {
+            "flutter.dark", "flutter.autoReconnect", "flutter.serverSelection", "flutter.monthlyQuotaGB",
+            "flutter.tun", "flutter.proxy", "flutter.lanPreference", "flutter.mode"
+        })
             if (local.ContainsKey(key)) data.preferences.Add(key, local[key]);
         if (data.servers == null && data.rules == null && data.preferences.Count == 0)
             throw new Refused("尚无可备份的配置。");

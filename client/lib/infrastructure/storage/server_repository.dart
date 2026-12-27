@@ -3,6 +3,9 @@ import 'dart:io';
 
 import '../../application/server_ports.dart';
 import '../../domain/server.dart';
+import '../security/device_key_store.dart';
+
+enum ServerRemoval { keyRetained, keyRemoved, keyCleanupFailed }
 
 /// Server metadata in schema version 1. The first entry is the selected server.
 /// Device keys live in the DPAPI-backed store and are referenced by `keyRef`.
@@ -46,17 +49,52 @@ class JsonServerRepository implements ServerCatalog {
     profiles.insert(0, profiles.removeAt(index));
   });
 
-  Future<void> remove(String id) =>
-      _mutate((profiles) => profiles.removeWhere((item) => item.id == id));
+  /// Only remove a key after committing the catalog without its last user.
+  /// Keep the catalog lock through cleanup so a concurrent edit cannot claim
+  /// the key in between. Test fixtures can remove just their temporary profile.
+  Future<ServerRemoval> remove(
+    String id, {
+    List<ServerProfile>? expectedProfiles,
+    FileDeviceKeyStore? keyStore,
+  }) => _withLock((profiles) async {
+    if (expectedProfiles != null &&
+        jsonEncode(profiles) != jsonEncode(expectedProfiles)) {
+      throw StateError('服务器列表已更改，已取消删除。请重启云弦后核对。');
+    }
+    final matches = profiles.where((profile) => profile.id == id);
+    if (matches.length != 1) {
+      throw StateError('服务器资料缺失或标识重复，已取消删除。请核对本机资料。');
+    }
+    final removed = matches.single;
+    profiles.remove(removed);
+    await _write(profiles);
+    final ref = removed.keyRef.toLowerCase();
+    if (keyStore == null ||
+        profiles.any((profile) => profile.keyRef.toLowerCase() == ref)) {
+      return ServerRemoval.keyRetained;
+    }
+    try {
+      await keyStore.revoke(removed.keyRef);
+      return ServerRemoval.keyRemoved;
+    } on KeyStoreException {
+      // Revocation may have already wiped the file. Never restore a profile
+      // that could now point to an unusable key.
+      return ServerRemoval.keyCleanupFailed;
+    }
+  });
 
-  Future<void> _mutate(void Function(List<ServerProfile>) update) async {
+  Future<void> _mutate(void Function(List<ServerProfile>) update) =>
+      _withLock((profiles) async {
+        update(profiles);
+        await _write(profiles);
+      });
+
+  Future<T> _withLock<T>(Future<T> Function(List<ServerProfile>) action) async {
     await file.parent.create(recursive: true);
     final lock = await File('${file.path}.lock').open(mode: FileMode.append);
     try {
       await lock.lock(FileLock.blockingExclusive);
-      final profiles = [...await list()];
-      update(profiles);
-      await _write(profiles);
+      return await action([...await list()]);
     } finally {
       await lock.close();
     }

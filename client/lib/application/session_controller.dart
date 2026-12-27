@@ -8,8 +8,10 @@ import '../domain/session.dart';
 import '../infrastructure/storage/event_log.dart';
 import 'engine.dart';
 import 'extra_preferences.dart';
+import 'intake_preferences.dart';
 import 'rules_controller.dart';
 import 'server_coordinator.dart';
+import 'server_health.dart';
 import 'system_signals.dart';
 import 'usage_controller.dart';
 
@@ -27,6 +29,9 @@ export 'engine.dart';
 
 final networkEngineProvider = Provider<NetworkEngine?>((ref) => null);
 final initialAutoReconnectProvider = Provider<bool>((ref) => true);
+final serverHealthIntervalProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 30),
+);
 final sessionProvider = NotifierProvider<SessionController, SessionState>(
   SessionController.new,
 );
@@ -52,6 +57,9 @@ class SessionController extends Notifier<SessionState> {
   StreamSubscription<EngineEvent>? _subscription;
   StreamSubscription<SystemSignal>? _signalSubscription;
   Timer? _retryTimer;
+  Timer? _healthTimer;
+  int _healthFailures = 0;
+  bool _verifyAgain = false;
   bool _disposed = false;
   bool _startAfterStop = false;
   bool _shuttingDown = false;
@@ -89,7 +97,19 @@ class SessionController extends Notifier<SessionState> {
       await Future<void>.sync(change);
       if (_disposed) return;
       await ref.read(serverCoordinatorProvider.notifier).load();
-      final snapshot = await engine.inspect();
+      if (_disposed || _engine != engine) return;
+      EngineSnapshot? snapshot;
+      try {
+        snapshot = await engine.inspect();
+      } catch (_) {
+        // A deletion is already committed. A failed self-check must not
+        // report a failed save or keep showing the deleted server.
+        if (_disposed || _engine != engine) return;
+        snapshot = EngineSnapshot(
+          engineName: state.engine?.engineName ?? '本机引擎',
+          detail: '服务器资料已更新，但本机引擎自检失败。',
+        );
+      }
       _serverChange = null;
       if (!_disposed && _engine == engine) {
         state = state.copyWith(
@@ -153,6 +173,7 @@ class SessionController extends Notifier<SessionState> {
       );
     });
     _disposed = false;
+    _cancelHealth();
     _networkOffline = false;
     _attempting = false;
     _attemptRevision = -1;
@@ -198,6 +219,7 @@ class SessionController extends Notifier<SessionState> {
     });
     ref.onDispose(() {
       _disposed = true;
+      _cancelHealth();
       _retryTimer?.cancel();
       _retryTimer = null;
       _revision++;
@@ -205,7 +227,14 @@ class SessionController extends Notifier<SessionState> {
       unawaited(_signalSubscription?.cancel());
       unawaited(engine?.stop(_sessionId));
     });
-    return SessionState(autoReconnect: ref.read(initialAutoReconnectProvider));
+    return ref
+        .read(intakePreferencesProvider)
+        .initialState(
+          autoReconnect: ref.read(initialAutoReconnectProvider),
+          loginAutoConnect:
+              ref.read(loginLaunchProvider) &&
+              ref.read(extrasProvider).autoConnect,
+        );
   }
 
   /// Recovers system changes left by a previous process and loads diagnostics.
@@ -360,7 +389,11 @@ class SessionController extends Notifier<SessionState> {
       // The server settings page reports a failed edit.
     }
     final prober = ref.read(serverProberProvider);
-    await Future.wait([stop(), if (prober != null) prober.shutdown()]);
+    await Future.wait([
+      stop(),
+      if (prober != null) prober.shutdown(),
+      ref.read(intakePreferencesProvider).flush(),
+    ]);
     await ref.read(usageProvider.notifier).shutdown();
     await _log.flush();
   }
@@ -379,6 +412,7 @@ class SessionController extends Notifier<SessionState> {
   }
 
   Future<void> _stop() async {
+    _cancelHealth();
     final engine = _engine;
     _revision++;
     _attempting = false;
@@ -567,6 +601,9 @@ class SessionController extends Notifier<SessionState> {
     );
     if (identical(selection, state)) return;
     _manualIntent = true;
+    ref
+        .read(intakePreferencesProvider)
+        .save(tun: tun, proxy: proxy, lan: lan, mode: mode);
     state = selection;
     if (state.phase == SessionPhase.stopping) return;
     if (!state.hasIntake) {
@@ -630,6 +667,7 @@ class SessionController extends Notifier<SessionState> {
       return;
     }
     final revision = ++_revision;
+    _cancelHealth();
     _disconnecting = false;
     _verifying = false;
     final coordinator = state.mode == RouteMode.direct
@@ -650,7 +688,7 @@ class SessionController extends Notifier<SessionState> {
           error: null,
           failure: null,
           latencyMs: null,
-          traffic: const TrafficSnapshot.zero(),
+          traffic: state.traffic.withoutRates,
           reconnectAttempt: isRetry ? state.reconnectAttempt : 0,
           effectiveTun: null,
           effectiveProxy: null,
@@ -681,6 +719,7 @@ class SessionController extends Notifier<SessionState> {
       proxy: state.proxy,
       lan: state.effectiveLan,
       serverId: serverId,
+      automaticSelection: coordinator?.supportsAutomaticSwitch ?? false,
       rulesVersion: ref.read(rulesProvider).set.version,
     );
     if (isRetry) {
@@ -688,7 +727,7 @@ class SessionController extends Notifier<SessionState> {
         phase: SessionPhase.reconnecting,
         error: state.error,
         latencyMs: null,
-        traffic: const TrafficSnapshot.zero(),
+        traffic: state.traffic.withoutRates,
       );
     } else {
       state = state.copyWith(
@@ -696,7 +735,7 @@ class SessionController extends Notifier<SessionState> {
         error: null,
         failure: null,
         latencyMs: keepTraffic ? state.latencyMs : null,
-        traffic: keepTraffic ? state.traffic : const TrafficSnapshot.zero(),
+        traffic: keepTraffic ? state.traffic : state.traffic.withoutRates,
         reconnectAttempt: 0,
         effectiveTun: keepTraffic ? state.effectiveTun : null,
         effectiveProxy: keepTraffic ? state.effectiveProxy : null,
@@ -724,6 +763,7 @@ class SessionController extends Notifier<SessionState> {
             ? state.recovery
             : null,
       );
+      _scheduleHealth();
     } catch (error) {
       if (_disposed || revision != _revision) return;
       var failure = error is EngineFailure
@@ -769,7 +809,7 @@ class SessionController extends Notifier<SessionState> {
               : '当前服务器不可用，正在切换到「$label」…',
           failure: failure,
           latencyMs: null,
-          traffic: const TrafficSnapshot.zero(),
+          traffic: state.traffic.withoutRates,
           effectiveTun: null,
           effectiveProxy: null,
           effectiveMode: null,
@@ -839,21 +879,55 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
+  void _recordTraffic(EngineTrafficEvent event) {
+    if (!ref.read(usageProvider.notifier).recordTraffic(event)) return;
+    // The final sample on manual stop belongs only in history. A plan
+    // change, on the other hand, is still part of this session.
+    if (state.phase == SessionPhase.stopping) return;
+    final sample = event.traffic;
+    final previous = state.traffic;
+    final rates = state.running ? sample : const TrafficSnapshot.zero();
+    state = state.copyWith(
+      traffic: event.streamId.isEmpty
+          ? sample
+          : TrafficSnapshot(
+              downBytesPerSecond: rates.downBytesPerSecond,
+              upBytesPerSecond: rates.upBytesPerSecond,
+              rxTotal:
+                  previous.rxTotal + (event.rxDelta < 0 ? 0 : event.rxDelta),
+              txTotal:
+                  previous.txTotal + (event.txDelta < 0 ? 0 : event.txDelta),
+            ),
+    );
+  }
+
   void _onEvent(EngineEvent event) {
     if (_disposed) return;
     if (event.sessionId != _sessionId) return;
     if (event.revision != _revision) {
       if (event is EngineTrafficEvent &&
+          event.revision < _revision &&
           event.streamId.isNotEmpty &&
           (state.phase == SessionPhase.connecting ||
+              state.phase == SessionPhase.reconnecting ||
               state.phase == SessionPhase.stopping)) {
         if (ref.read(usageProvider).ledger.activeStreamId == event.streamId) {
-          ref.read(usageProvider.notifier).recordTraffic(event);
+          _recordTraffic(event);
         }
       }
       return;
     }
     switch (event) {
+      case EngineProbeEvent():
+        _log.record(
+          RuntimeEvent.exitProbe,
+          event.failure == null ? Outcome.passed : Outcome.failed,
+          step: FailureStep.verifyExit,
+          failure: event.failure,
+          attempt: event.attempt,
+          elapsedMs: event.elapsedMs,
+          status: event.status,
+        );
       case EngineReadyEvent():
         if (event.streamId.isNotEmpty) {
           ref.read(usageProvider.notifier).beginStream(event.streamId);
@@ -877,10 +951,7 @@ class SessionController extends Notifier<SessionState> {
               .reportActivated(activeServer, event.latencyMs);
         }
       case EngineTrafficEvent():
-        if (state.phase == SessionPhase.running) {
-          state = state.copyWith(traffic: event.traffic);
-          ref.read(usageProvider.notifier).recordTraffic(event);
-        }
+        if (state.running) _recordTraffic(event);
       case EngineLostEvent():
         if (state.phase != SessionPhase.running) return;
         _handleLost(event.failure);
@@ -946,29 +1017,168 @@ class SessionController extends Notifier<SessionState> {
     }
   }
 
-  Future<void> _verifyRunningExit() async {
+  void _cancelHealth() {
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _healthFailures = 0;
+    _verifyAgain = false;
+  }
+
+  void _scheduleHealth() {
+    _healthTimer?.cancel();
+    if (_disposed ||
+        _shuttingDown ||
+        _networkOffline ||
+        !state.running ||
+        state.mode == RouteMode.direct ||
+        _activeServerId == null) {
+      return;
+    }
+    _healthTimer = Timer(ref.read(serverHealthIntervalProvider), () {
+      unawaited(_verifyRunningExit(scheduled: true));
+    });
+  }
+
+  Future<void> _checkOnline(NetworkEngine engine, String activeId) async {
+    final revision = _revision;
+    final networkVersion = _networkVersion;
+    bool live() =>
+        !_disposed &&
+        !_shuttingDown &&
+        !_networkOffline &&
+        _revision == revision &&
+        state.running;
+    bool current() => live() && networkVersion == _networkVersion;
+    final coordinator = ref.read(serverCoordinatorProvider.notifier);
+    final pool = ref.read(serverCoordinatorProvider);
+    final round = await probeOnlineServers(
+      engine: engine,
+      activeId: activeId,
+      alternatives: [
+        if (coordinator.supportsAutomaticSwitch)
+          for (final p in pool.profiles)
+            if (p.id != activeId) p.id,
+      ],
+      isCurrent: current,
+    );
+    if (!current()) return;
+    final failure = round.failure;
+    if (failure?.code == FailureCode.cancelled) return;
+    if (failure != null) {
+      _log.record(
+        RuntimeEvent.healthCheck,
+        Outcome.failed,
+        failure: failure.code,
+        step: failure.step,
+        attempt: ++_healthFailures,
+      );
+      if (!_isServerFailure(failure.code)) {
+        // Changing a server cannot repair a lost proxy or TUN input.
+        await _disconnectLost(failure);
+        return;
+      }
+    } else {
+      if (_healthFailures != 0) {
+        _log.record(RuntimeEvent.healthCheck, Outcome.passed);
+      }
+      _healthFailures = 0;
+    }
+    final confirmedFailure = _healthFailures >= 2;
+    final target = coordinator.recordOnlineRound(
+      activeId: activeId,
+      results: round.results,
+      confirmedFailure: confirmedFailure,
+    );
+    if (!current()) return;
+    final latency = round.results
+        .firstWhere((r) => r.serverId == activeId)
+        .latencyMs;
+    if (state.latencyMs != latency) state = state.copyWith(latencyMs: latency);
+    if (target != null && current() && engine is OnlineServerEngine) {
+      final delay = round.results
+          .firstWhere((r) => r.serverId == target)
+          .latencyMs!;
+      final bool switched;
+      try {
+        switched = await (engine as OnlineServerEngine).switchServer(
+          target,
+          revision: revision,
+          latencyMs: delay,
+        );
+      } catch (_) {
+        if (!live()) return;
+        _log.record(
+          RuntimeEvent.serverSwitch,
+          Outcome.failed,
+          step: FailureStep.verifyExit,
+        );
+        await _disconnectLost(
+          const EngineFailure(
+            '无法确认切换后的出口，请重新连接。',
+            code: FailureCode.exitUnreachable,
+            step: FailureStep.verifyExit,
+            retryable: true,
+          ),
+        );
+        return;
+      }
+      // A network notification during PUT queues a fresh check. The verified
+      // route still belongs to this revision and must be published first.
+      if (!live()) return;
+      _log.record(
+        RuntimeEvent.serverSwitch,
+        switched ? Outcome.passed : Outcome.failed,
+      );
+      if (switched) {
+        _activeServerId = target;
+        _networkVersion++;
+        _healthFailures = 0;
+        coordinator.reportActivated(target, delay);
+        state = state.copyWith(
+          serverLabel: pool.profileById(target)?.label,
+          latencyMs: delay,
+        );
+        return;
+      }
+      coordinator.resetOnlineChecks();
+    }
+    if (confirmedFailure && failure != null && current()) {
+      await _disconnectLost(failure);
+    }
+  }
+
+  Future<void> _verifyRunningExit({bool scheduled = false}) async {
     final engine = _engine;
     if (engine == null ||
         _disposed ||
-        _verifying ||
+        _shuttingDown ||
+        _networkOffline ||
         _attempting ||
         state.phase != SessionPhase.running) {
       return;
     }
+    final active = _activeServerId;
+    if (!scheduled && active != null) {
+      _healthFailures = 0;
+      ref.read(serverCoordinatorProvider.notifier).resetOnlineChecks();
+    }
+    if (_verifying) {
+      if (!scheduled) _verifyAgain = true;
+      return;
+    }
+    _healthTimer?.cancel();
     final revision = _revision;
     _verifying = true;
     try {
+      if (active != null && state.mode != RouteMode.direct) {
+        await _checkOnline(engine, active);
+        return;
+      }
       final latency = await engine.probeExit();
       if (_disposed || revision != _revision || !state.running) return;
       _log.record(RuntimeEvent.exitProbe, Outcome.passed);
       if (latency != null) {
         state = state.copyWith(latencyMs: latency);
-        final activeServer = _activeServerId;
-        if (activeServer != null) {
-          ref
-              .read(serverCoordinatorProvider.notifier)
-              .reportActivated(activeServer, latency);
-        }
       }
     } on EngineFailure catch (failure) {
       if (_disposed || revision != _revision || !state.running) return;
@@ -986,13 +1196,22 @@ class SessionController extends Notifier<SessionState> {
         EngineFailure('出口复核失败。', retryable: true, cause: error),
       );
     } finally {
-      if (revision == _revision) _verifying = false;
+      if (revision == _revision) {
+        _verifying = false;
+        if (_verifyAgain) {
+          _verifyAgain = false;
+          unawaited(_verifyRunningExit());
+        } else {
+          _scheduleHealth();
+        }
+      }
     }
   }
 
   // EngineLostEvent already includes cleanup. System signals and failed
   // probes leave the kernel running, so release owned inputs before retrying.
   Future<void> _disconnectLost(EngineFailure failure) async {
+    _cancelHealth();
     final revision = ++_revision;
     _verifying = false;
     _disconnecting = true;
@@ -1001,6 +1220,7 @@ class SessionController extends Notifier<SessionState> {
     state = state.copyWith(
       phase: SessionPhase.reconnecting,
       error: failure.message,
+      traffic: state.traffic.withoutRates,
     );
     RecoveryReport? report;
     try {
@@ -1041,13 +1261,14 @@ class SessionController extends Notifier<SessionState> {
         state.phase != SessionPhase.reconnecting) {
       return;
     }
+    _cancelHealth();
     if (state.autoReconnect && failure.retryable && !failure.recoveryPending) {
       _endUsage();
       state = state.copyWith(
         phase: SessionPhase.reconnecting,
         error: '连接中断：${failure.message}',
         failure: failure,
-        traffic: const TrafficSnapshot.zero(),
+        traffic: state.traffic.withoutRates,
         latencyMs: null,
         reconnectAttempt: 0,
         effectiveTun: null,

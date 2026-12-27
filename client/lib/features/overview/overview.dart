@@ -13,6 +13,8 @@ import '../../widgets/controls.dart';
 import '../../widgets/mode_selector.dart';
 import '../settings/network_dialog.dart';
 
+const _trendLength = 24;
+
 class Overview extends ConsumerStatefulWidget {
   const Overview({
     super.key,
@@ -33,13 +35,37 @@ class Overview extends ConsumerStatefulWidget {
 
 class _OverviewState extends ConsumerState<Overview> {
   Timer? _ticker;
+  final _samples = <TrafficSnapshot>[];
 
   @override
   void initState() {
     super.initState();
+    // The overview stays mounted offstage. Use the engine's samples, not
+    // repaints or the elapsed-time clock, so equal rates and zeros count.
+    if (!widget.demo) ref.listenManual(sessionProvider, _recordTraffic);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (ref.read(sessionProvider).startedAt != null) setState(() {});
     });
+  }
+
+  void _recordTraffic(SessionState? before, SessionState after) {
+    if (!after.active || before?.startedAt != after.startedAt) {
+      _samples.clear();
+    }
+    if (!after.running ||
+        before?.running != true ||
+        identical(before?.traffic, after.traffic)) {
+      return;
+    }
+    if (_samples.length == _trendLength) _samples.removeAt(0);
+    _samples.add(after.traffic);
+  }
+
+  List<double>? _trend(int Function(TrafficSnapshot) rate) {
+    if (_samples.length < 2) return null;
+    final values = _samples.map(rate).toList(growable: false);
+    final peak = math.max(1, values.reduce(math.max));
+    return [for (final value in values) 37.0 * value / peak];
   }
 
   @override
@@ -283,6 +309,14 @@ class _OverviewState extends ConsumerState<Overview> {
                       if (!widget.demo && state.hasIntake)
                         TextButton(
                           onPressed: widget.showSettings,
+                          style: TextButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            minimumSize: const Size(64, 34),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                          ),
                           child: Text(description),
                         )
                       else
@@ -408,7 +442,11 @@ class _OverviewState extends ConsumerState<Overview> {
                       value: downRate.value,
                       unit: downRate.unit,
                       color: colors.accent,
-                      spark: widget.demo && connected ? _downloadSpark : null,
+                      spark: !connected
+                          ? null
+                          : widget.demo
+                          ? _downloadSpark
+                          : _trend((s) => s.downBytesPerSecond),
                     ),
                     _Stat(
                       label: '上传速率',
@@ -416,7 +454,11 @@ class _OverviewState extends ConsumerState<Overview> {
                       value: upRate.value,
                       unit: upRate.unit,
                       color: colors.upload,
-                      spark: widget.demo && connected ? _uploadSpark : null,
+                      spark: !connected
+                          ? null
+                          : widget.demo
+                          ? _uploadSpark
+                          : _trend((s) => s.upBytesPerSecond),
                     ),
                     _Stat(
                       label: '本次流量',
@@ -572,25 +614,29 @@ class _Stat extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 3),
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.end,
-                    spacing: 7,
-                    children: [
-                      Text(
-                        value,
-                        style: TextStyle(
-                          fontSize: compact ? 26 : 30,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -.9,
-                          height: 1.2,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      spacing: 7,
+                      children: [
+                        Text(
+                          value,
+                          style: TextStyle(
+                            fontSize: compact ? 26 : 30,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -.9,
+                            height: 1.2,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Detail(unit),
-                      ),
-                    ],
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Detail(unit),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -600,7 +646,7 @@ class _Stat extends StatelessWidget {
               SizedBox(
                 width: sparkWidth,
                 height: 42,
-                child: CustomPaint(painter: _TrendPainter(color!, spark!)),
+                child: CustomPaint(painter: RateTrendPainter(color!, spark!)),
               ),
             ],
             if (trailing != null) trailing!,
@@ -719,18 +765,21 @@ const _uploadSpark = <double>[
   27,
 ];
 
-class _TrendPainter extends CustomPainter {
-  const _TrendPainter(this.color, this.values);
+/// Scaled points in the prototype's 42-pixel plot. Leave the unobserved
+/// portion empty until a complete window of samples has arrived.
+class RateTrendPainter extends CustomPainter {
+  const RateTrendPainter(this.color, this.values);
   final Color color;
   final List<double> values;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final sx = size.width / 106;
+    final step = size.width / (_trendLength - 1);
+    final start = (_trendLength - values.length) * step;
     final sy = size.height / 42;
     final line = Path();
     for (var i = 0; i < values.length; i++) {
-      final x = i * 106 / (values.length - 1) * sx;
+      final x = start + i * step;
       final y = (41 - values[i]) * sy;
       if (i == 0) {
         line.moveTo(x, y);
@@ -740,7 +789,7 @@ class _TrendPainter extends CustomPainter {
     }
     final fill = Path.from(line)
       ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
+      ..lineTo(start, size.height)
       ..close();
     canvas.drawPath(
       fill,
@@ -763,6 +812,6 @@ class _TrendPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TrendPainter oldDelegate) =>
+  bool shouldRepaint(RateTrendPainter oldDelegate) =>
       color != oldDelegate.color || values != oldDelegate.values;
 }
