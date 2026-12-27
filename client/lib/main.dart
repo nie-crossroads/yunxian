@@ -29,6 +29,7 @@ import 'infrastructure/storage/preferences.dart';
 import 'infrastructure/storage/rule_repository.dart';
 import 'infrastructure/storage/usage_store.dart';
 import 'infrastructure/windows/windows_network_engine.dart';
+import 'mobile/mobile_app.dart';
 
 // Kept alive for the lifetime of the process so the lock is not released.
 // ignore: unused_element
@@ -36,6 +37,11 @@ SingleInstanceLock? _instanceLock;
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The Android preview has no access to desktop credentials or services.
+  if (Platform.isAndroid) {
+    runApp(const MobileApp());
+    return;
+  }
   final demo = args.contains('--demo');
   final autoStartLaunch = args.contains(autoStartArgument);
   AppPaths? paths;

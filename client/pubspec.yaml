@@ -33,4 +33,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/
+    - path: assets/
+      platforms: [windows]
+    - path: assets/mobile/
+      platforms: [android]

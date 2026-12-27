@@ -1,6 +1,8 @@
 # 云弦 · 个人网络客户端
 
-云弦是面向个人自建 WireGuard 服务器的网络客户端。优先开发 Windows 桌面版，后续适配 Android。
+云弦是面向个人自建 WireGuard 服务器的网络客户端。Windows 已支持真实连接，Android 7.1 阶段提供离线界面演示。
+
+**Android 离线演示**　[手机界面](client/lib/mobile/) · [构建脚本](tool/build-android.ps1) · [环境与构建](docs/android-environment.md) · [原型](docs/android.html)
 
 **Windows x64 自用版**　[安装与使用手册](packaging/windows/Manual.txt) · [构建与验收](packaging/windows/README.md) · [Flutter 客户端](client/) · [验收工具](tool/)
 
