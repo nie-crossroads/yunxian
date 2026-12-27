@@ -66,12 +66,47 @@ void main() {
         expect(find.text('离线演示'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
-      await tester.tap(find.byTooltip('切换深色模式'));
+      await tester.tap(find.byTooltip('切换浅色模式'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('切换浅色模式'), findsOneWidget);
+      expect(find.byTooltip('切换深色模式'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('底部导航按下和选中时无背景，图标和文字随选中状态变色，切页保留主题', (tester) async {
+    await _start(tester);
+    const dark = MobileColors(true), light = MobileColors(false);
+    final home = find.byKey(const ValueKey('tab-overview'));
+    final traffic = find.byKey(const ValueKey('tab-traffic'));
+    void checkTab(Finder tab, Color expected) {
+      final ink = tester.widget<InkWell>(tab);
+      expect(ink.splashFactory, same(NoSplash.splashFactory));
+      expect(ink.highlightColor, Colors.transparent);
+      expect(ink.splashColor, Colors.transparent);
+      Finder inside(Type type) =>
+          find.descendant(of: tab, matching: find.byType(type));
+      expect(inside(AnimatedContainer), findsNothing);
+      expect(inside(DecoratedBox), findsNothing);
+      expect(tester.widget<Glyph>(inside(Glyph)).color, expected);
+      expect(tester.widget<Text>(inside(Text)).style?.color, expected);
+    }
+
+    checkTab(home, dark.jade);
+    final press = await tester.startGesture(tester.getCenter(traffic));
+    await tester.pump(const Duration(milliseconds: 150));
+    checkTab(traffic, dark.soft);
+    await press.up();
+    await tester.pumpAndSettle();
+    checkTab(home, dark.soft);
+    checkTab(traffic, dark.jade);
+    await tester.tap(find.byTooltip('切换浅色模式'));
+    await tester.pumpAndSettle();
+    checkTab(traffic, light.jade);
+    await _tab(tester, 'overview');
+    checkTab(home, light.jade);
+    checkTab(traffic, light.soft);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('概览计时、取消与重连，切页和系统返回保留模式', (tester) async {
     await _start(tester);
@@ -191,7 +226,7 @@ void main() {
     await _start(tester);
     await _tab(tester, 'settings');
     await _tap(tester, '深色模式');
-    expect(find.byTooltip('切换浅色模式'), findsOneWidget);
+    expect(find.byTooltip('切换深色模式'), findsOneWidget);
     await _tap(tester, '自动重连');
     expect(
       tester.widget<MobileSwitch>(find.byType(MobileSwitch).first).value,

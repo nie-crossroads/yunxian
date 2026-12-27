@@ -24,7 +24,7 @@ class MobileApp extends StatefulWidget {
 }
 
 class _MobileAppState extends State<MobileApp> {
-  bool _dark = false;
+  bool _dark = true;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -288,7 +288,10 @@ class _Navigation extends StatelessWidget {
                   child: InkWell(
                     key: ValueKey('tab-${item.name}'),
                     onTap: () => onTap(item),
-                    borderRadius: BorderRadius.circular(20),
+                    splashFactory: NoSplash.splashFactory,
+                    splashColor: Colors.transparent,
+                    highlightColor: Colors.transparent,
+                    hoverColor: Colors.transparent,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 54),
                       child: Column(
@@ -296,19 +299,14 @@ class _Navigation extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         spacing: 2,
                         children: [
-                          AnimatedContainer(
-                            width: 56,
+                          SizedBox(
                             height: 30,
-                            alignment: Alignment.center,
-                            duration: const Duration(milliseconds: 150),
-                            decoration: BoxDecoration(
-                              color: item == tab ? c.wash : Colors.transparent,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Glyph(
-                              item.icon,
-                              size: 23,
-                              color: item == tab ? c.jade : c.soft,
+                            child: Center(
+                              child: Glyph(
+                                item.icon,
+                                size: 23,
+                                color: item == tab ? c.jade : c.soft,
+                              ),
                             ),
                           ),
                           Text(
