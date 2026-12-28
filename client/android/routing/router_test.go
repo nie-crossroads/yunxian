@@ -130,7 +130,7 @@ func TestRouterSelectsRealUDPExit(t *testing.T) {
 				if d == tc.want {
 					want = 1
 				}
-				if stats[4+d] != want {
+				if stats[5+d] != want {
 					t.Fatalf("wrong hit count for decision %d", d)
 				}
 			}
@@ -247,5 +247,54 @@ func TestRouterProtectsWireGuardSockets(t *testing.T) {
 	p.reject = true
 	if _, _, err := bind.Open(12345); !errors.Is(err, errSocket) || !b.closed {
 		t.Fatal("unprotected socket remained open")
+	}
+}
+
+func TestMeterSnapshotKeepsShortFlowsAndBoundsOwners(t *testing.T) {
+	r := &router{}
+	for _, uid := range []int{3401, 3402, 3401, -1} {
+		m := r.meter(uid)
+		m.tx.Add(1)
+		m.rx.Add(10)
+	}
+	check := func() {
+		s := r.stats()
+		if s[0] != 40 || s[1] != 4 || s[4] != int64(reasons) {
+			t.Fatalf("bad totals: %v", s)
+		}
+		rows := map[int64][2]int64{}
+		for i := 5 + int(s[4]); i < len(s); i += 3 {
+			rows[s[i]] = [2]int64{s[i+1], s[i+2]}
+		}
+		if len(rows) != 3 || rows[3401] != [2]int64{20, 2} || rows[3402] != [2]int64{10, 1} || rows[-1] != [2]int64{10, 1} {
+			t.Fatalf("bad breakdown: %v", rows)
+		}
+	}
+	check()
+	check()
+	for uid := 0; uid < maxMeters*2; uid++ {
+		r.meter(uid)
+	}
+	if len(r.meters) > maxMeters || r.meter(99999) != r.meter(-1) {
+		t.Fatal("too many owners or missing shared overflow bucket")
+	}
+	check()
+}
+
+func TestNoAppRulesStillResolveOwner(t *testing.T) {
+	local, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	dst := local.LocalAddr().(*net.UDPAddr).AddrPort()
+	r := &router{platform: &testPlatform{uid: 4321}, policy: &policy{config: config{Mode: "direct"}}}
+	c, err := r.Dial(t.Context(), "udp", netip.MustParseAddrPort("172.16.0.2:1234"), dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.meter != r.meter(4321) {
+		t.Fatal("missing owner without app rules")
 	}
 }

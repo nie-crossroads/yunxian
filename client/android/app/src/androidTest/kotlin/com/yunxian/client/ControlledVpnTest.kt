@@ -38,6 +38,7 @@ class ControlledVpnTest {
         )
         try {
             store.clearAcceptance()
+            UsageStore(context, "acceptance").clearAcceptance()
             val publicKey = store.catalog()["devicePublicKey"] as String
             PeerRelay(publicKey).use { relay ->
                 val profile = mapOf(
@@ -61,6 +62,7 @@ class ControlledVpnTest {
                     Log.i(TAG, "Unreachable peer timed out without reporting connected")
                 }
                 store.save(profile + mapOf("id" to store.catalog().getValue("selectedId"), "endpoint" to relay.endpoint))
+                var previous = 0L
                 repeat(2) { round ->
                     start()
                     val network = checkTraffic()
@@ -75,6 +77,11 @@ class ControlledVpnTest {
                         stopFixture()
                     }
                     expectIdle(null, wasConnected = true)
+                    val saved = UsageStore(context, "acceptance").snapshot()
+                    val total = saved["monthBytes"] as Long
+                    assertTrue("Missing persisted session traffic", total > previous)
+                    assertTrue("Missing per-app totals", (saved["labels"] as Map<*, *>).isNotEmpty())
+                    previous = total
                     await("VPN network cleanup", 5000) { connectivity.getNetworkCapabilities(network) == null }
                     Log.i(TAG, "Round ${round + 1}: handshake, HTTP 204, traffic and disconnect passed")
                 }
@@ -85,6 +92,7 @@ class ControlledVpnTest {
                 await("test session cleanup", 8000) { VpnRuntime.active?.store !== store }
             } finally {
                 store.clearAcceptance()
+                UsageStore(context, "acceptance").clearAcceptance()
                 onMain { activity.finish() }
             }
         }

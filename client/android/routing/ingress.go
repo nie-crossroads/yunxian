@@ -24,10 +24,18 @@ import (
 )
 
 // Dial receives the original Android socket tuple. Its context covers setup
-// only. Both methods can be called concurrently by independent flows.
+// only. Independent flows can dial concurrently.
 type flowRouter interface {
-	Dial(ctx context.Context, network string, src, dst netip.AddrPort) (net.Conn, error)
-	Count(rx, tx int)
+	Dial(ctx context.Context, network string, src, dst netip.AddrPort) (*routedConn, error)
+}
+
+type byteCounter struct {
+	rx, tx atomic.Int64
+}
+
+type routedConn struct {
+	net.Conn
+	meter *byteCounter
 }
 
 type ingress struct {
@@ -180,7 +188,7 @@ func (i *ingress) Close() {
 	})
 }
 
-func (i *ingress) dial(network string, id stack.TransportEndpointID) (net.Conn, error) {
+func (i *ingress) dial(network string, id stack.TransportEndpointID) (*routedConn, error) {
 	// gVisor sees the application's socket as the remote endpoint.
 	src, _ := netip.AddrFromSlice(id.RemoteAddress.AsSlice())
 	dst, _ := netip.AddrFromSlice(id.LocalAddress.AsSlice())
@@ -248,7 +256,8 @@ func flowIdle(datagram bool, port uint16) time.Duration {
 	}
 }
 
-func (i *ingress) relay(app, remote net.Conn, datagram bool, idle time.Duration) {
+func (i *ingress) relay(app net.Conn, flow *routedConn, datagram bool, idle time.Duration) {
+	remote := flow.Conn // Preserve optional CloseWrite on the underlying TCP socket.
 	closeBoth := sync.OnceFunc(func() {
 		app.Close()
 		remote.Close()
@@ -278,9 +287,9 @@ func (i *ingress) relay(app, remote net.Conn, datagram bool, idle time.Duration)
 			if n > 0 || (datagram && err == nil) {
 				w, writeErr := dst.Write(buf[:n])
 				if upload {
-					i.router.Count(0, w)
+					flow.meter.tx.Add(int64(w))
 				} else {
-					i.router.Count(w, 0)
+					flow.meter.rx.Add(int64(w))
 				}
 				if writeErr != nil || w != n {
 					break

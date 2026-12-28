@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'components.dart';
 import 'profile_sheets.dart';
+import 'traffic.dart';
+import 'vpn_usage.dart';
 import 'vpn_rules.dart';
 import 'vpn_session.dart';
 
@@ -71,6 +73,7 @@ class VpnSettingsPage extends StatelessWidget {
             ),
           ),
         ]),
+        _Section('流量与隐私', [UsagePanel(usage: session.usage, settings: true)]),
         _Section('本机信息', [
           MobileRow(
             leading: const Glyph('pulse'),
@@ -83,7 +86,7 @@ class VpnSettingsPage extends StatelessWidget {
           const MobileRow(
             leading: Glyph('settings'),
             title: '应用版本',
-            value: '云弦 Android 0.7.3',
+            value: '云弦 Android 0.7.4',
             arrow: false,
           ),
         ]),
@@ -174,6 +177,8 @@ class VpnTrafficPage extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        UsagePanel(usage: session.usage),
+        const SizedBox(height: 24),
         _Section('本次流量', [
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
@@ -225,7 +230,7 @@ class VpnTrafficPage extends StatelessWidget {
             ),
           ],
         ]),
-        const Note('只统计 VPN 接管的应用数据，包括直连和经 WireGuard 转发的流量，不含协议头。断开后清零。'),
+        const Note('仅统计云弦接管的应用数据，含直连，不含协议头和系统排除的应用。断开只清零本次流量。历史保留时间可在设置中调整。'),
       ],
     );
   }

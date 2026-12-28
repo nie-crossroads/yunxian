@@ -9,15 +9,9 @@ import '../domain/engine.dart';
 import '../domain/session.dart';
 import 'overview_session.dart';
 import 'profile_sheets.dart';
+import 'traffic.dart';
 import 'vpn_rules.dart';
-
-String vpnBytes(int bytes) {
-  if (bytes == 0) return '0 MB';
-  if (bytes < 1000) return '$bytes B';
-  if (bytes < 1000000) return '${(bytes / 1000).toStringAsFixed(1)} KB';
-  if (bytes < 1000000000) return '${(bytes / 1e6).toStringAsFixed(2)} MB';
-  return '${(bytes / 1e9).toStringAsFixed(2)} GB';
-}
+import 'vpn_usage.dart';
 
 /// Android owns the service lifetime. Flutter can detach and query it again.
 class AndroidNetworkEngine extends NetworkEngine {
@@ -111,6 +105,7 @@ class VpnSession extends OverviewSession
 
   final _engine = AndroidNetworkEngine();
   static const _channel = AndroidNetworkEngine.channel;
+  final usage = VpnUsage(_channel);
   Timer? _timer;
   bool _disposed = false;
   int _epoch = 0;
@@ -229,13 +224,16 @@ class VpnSession extends OverviewSession
     _timer?.cancel();
     if (!visible) return;
     unawaited(refresh());
+    usage.refreshIfVisible();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_phase != 'idle' || !_hasSnapshot) unawaited(refresh());
+      usage.checkDate();
     });
   }
 
   void _apply(Map<String, dynamic> state) {
     _hasSnapshot = true;
+    usage.refreshIfVisible(state['usageRevision'] as int?);
     _snapshotIssue = null;
     _phase = state['phase'] as String;
     final active = _phase != 'idle';
@@ -453,6 +451,7 @@ class VpnSession extends OverviewSession
     _disposed = true;
     _epoch++;
     _timer?.cancel();
+    usage.dispose();
     super.dispose();
   }
 }

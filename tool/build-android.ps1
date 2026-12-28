@@ -43,7 +43,7 @@ try {
     if (!$env:FLUTTER_STORAGE_BASE_URL) { $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn' }
 
     # Keep the Android version independent of the Windows release in pubspec.yaml.
-    $options = @("--$Mode", '--target-platform=android-arm64', '--build-name=0.7.3', '--build-number=3')
+    $options = @("--$Mode", '--target-platform=android-arm64', '--build-name=0.7.4', '--build-number=4')
     if ($NoPub) { $options += '--no-pub' }
     if ($VerbosePreference -eq 'Continue') { $options += '--verbose' }
     & $flutter build apk @options

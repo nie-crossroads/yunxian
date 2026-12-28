@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -29,7 +30,8 @@ type router struct {
 	cache    observations
 	wg       *device.Device
 	exit     *netstack.Net
-	rx, tx   atomic.Int64
+	metersMu sync.Mutex
+	meters   map[int]*byteCounter
 	hits     [reasons]atomic.Int64
 	verified atomic.Bool
 }
@@ -99,13 +101,30 @@ func (r *router) Close() {
 	}
 }
 
-func (r *router) Count(rx, tx int) { r.rx.Add(int64(rx)); r.tx.Add(int64(tx)) }
+// Keep completed short flows in their UID's cumulative totals until shutdown.
+// Resolve the owner once per flow, including global/direct and empty policies.
+const maxMeters = 2048
 
-func (r *router) Dial(ctx context.Context, network string, src, dst netip.AddrPort) (net.Conn, error) {
-	uid := -1
-	if len(r.Apps) > 0 {
-		uid = r.owner(network, src, dst)
+func (r *router) meter(uid int) *byteCounter {
+	r.metersMu.Lock()
+	defer r.metersMu.Unlock()
+	if r.meters == nil {
+		r.meters = make(map[int]*byteCounter)
 	}
+	if m := r.meters[uid]; m != nil {
+		return m
+	}
+	if uid < 0 || len(r.meters) >= maxMeters-1 {
+		uid = -1
+	}
+	if r.meters[uid] == nil {
+		r.meters[uid] = &byteCounter{}
+	}
+	return r.meters[uid]
+}
+
+func (r *router) Dial(ctx context.Context, network string, src, dst netip.AddrPort) (*routedConn, error) {
+	uid := r.owner(network, src, dst)
 	dns := dst.Port() == 53 && slices.Contains(r.DNS, dst.Addr())
 	d := r.route(uid, dst.Addr(), r.cache.lookup(dst.Addr()))
 	// Verification must reach the actual WireGuard peer even for CN probes.
@@ -141,9 +160,9 @@ func (r *router) Dial(ctx context.Context, network string, src, dst netip.AddrPo
 		r.hits[d].Add(1)
 	}
 	if dns && r.Mode == "rule" {
-		return &dnsConn{Conn: c, r: r, tcp: network == "tcp"}, nil
+		c = &dnsConn{Conn: c, r: r, tcp: network == "tcp"}
 	}
-	return c, nil
+	return &routedConn{c, r.meter(uid)}, nil
 }
 
 type wgStats struct{ handshake, received int64 }
@@ -173,9 +192,27 @@ func (r *router) stats() []int64 {
 			r.verified.Store(true)
 		}
 	}
-	out := []int64{r.rx.Load(), r.tx.Load(), info.handshake * 1000, info.received}
+	return r.counters(info)
+}
+
+// JNI format: totals, WireGuard fields, hit count, hits, then UID/rx/tx
+// triples. Derive totals from the exact same reads as the app breakdown.
+func (r *router) counters(info wgStats) []int64 {
+	r.metersMu.Lock()
+	defer r.metersMu.Unlock()
+	out := make([]int64, 5, 5+int(reasons)+3*len(r.meters))
+	out[2], out[3], out[4] = info.handshake*1000, info.received, int64(reasons)
 	for i := range r.hits {
 		out = append(out, r.hits[i].Load())
+	}
+	for uid, meter := range r.meters {
+		rx, tx := meter.rx.Load(), meter.tx.Load()
+		if rx == 0 && tx == 0 {
+			continue
+		}
+		out[0] += rx
+		out[1] += tx
+		out = append(out, int64(uid), rx, tx)
 	}
 	return out
 }

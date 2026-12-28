@@ -24,6 +24,10 @@ import java.util.concurrent.TimeUnit
 internal object VpnRuntime {
     val worker = Executors.newSingleThreadScheduledExecutor()
     val main = Handler(Looper.getMainLooper())
+    @Volatile private var phoneUsage: UsageStore? = null
+
+    fun usage(context: Context): UsageStore = phoneUsage ?:
+        UsageStore(context.applicationContext).also { phoneUsage = it }
     @Volatile var active: Connection? = null
         private set
     @Volatile var failure: String? = null
@@ -87,6 +91,7 @@ internal object VpnRuntime {
             "id" to job?.id,
             "mode" to job?.mode,
             "hits" to sample?.hits,
+            "usageRevision" to (phoneUsage?.revision ?: 0L),
             "elapsedMs" to (sample?.let { SystemClock.elapsedRealtime() - it.started } ?: 0L),
             "rx" to (sample?.rx ?: 0L),
             "tx" to (sample?.tx ?: 0L),
@@ -111,6 +116,8 @@ internal class Connection(val store: ProfileStore, val id: String) {
 
 class YunxianVpnService : VpnService() {
     private var backend: RouteEngine? = null
+    private lateinit var history: UsageStore
+    private lateinit var sampler: TrafficSampler
     private var owner: Connection? = null
     private val channel = "wireguard"
     private val disconnect = "com.yunxian.client.DISCONNECT"
@@ -190,6 +197,9 @@ class YunxianVpnService : VpnService() {
             stage = "rules"
             val engine = RouteEngine(this)
             backend = engine
+            history = if (job.store.namespace == "phone") VpnRuntime.usage(this)
+                else UsageStore(applicationContext, job.store.namespace)
+            sampler = TrafficSampler(System.currentTimeMillis())
             val address = engine.start(rules, config, target)
             stage = if (direct) "start" else "unreachable"
             val until = SystemClock.elapsedRealtime() + 15000
@@ -208,11 +218,12 @@ class YunxianVpnService : VpnService() {
                         socket.connect(target, (until - start).coerceIn(1L, 3000L).toInt())
                     }
                     val stats = engine.stats()
-                    if ((direct || (stats[2] > 0 && stats[3] > 0)) && !job.cancelled) {
+                    if ((direct || (stats.handshake > 0 && stats.received > 0)) && !job.cancelled) {
                         val now = SystemClock.elapsedRealtime()
                         job.network = vpn
                         job.sample = Sample(now, if (direct) null else (now - start).toInt(),
-                            stats[0], stats[1], stats[2], stats.drop(4))
+                            stats.rx, stats.tx, stats.handshake, stats.hits)
+                        history.sample(sampler, stats)
                         VpnRuntime.main.post {
                             if (VpnRuntime.active === job && !job.cancelled) {
                                 try { showNotification(true) } catch (_: Exception) { VpnRuntime.stop("foreground") }
@@ -253,13 +264,10 @@ class YunxianVpnService : VpnService() {
         VpnRuntime.worker.schedule({
             if (job.cancelled || VpnRuntime.active !== job) return@schedule
             try {
-                val engine = checkNotNull(backend)
                 val caps = getSystemService(ConnectivityManager::class.java)
                     .getNetworkCapabilities(checkNotNull(job.network))
                 check(caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
-                val stats = engine.stats()
-                job.sample = job.sample?.copy(rx = stats[0], tx = stats[1],
-                    handshake = stats[2], hits = stats.drop(4))
+                checkpoint(job)
                 sample(job)
             } catch (_: Exception) {
                 job.error = "lost"
@@ -268,15 +276,31 @@ class YunxianVpnService : VpnService() {
         }, 1, TimeUnit.SECONDS)
     }
 
+    // Run before a retention change/clear as well as on each tick. Bytes from
+    // before the user's action must never be replayed into a new history.
+    internal fun checkpoint(job: Connection) {
+        if (owner !== job || job.sample == null) return
+        val stats = backend?.stats() ?: return
+        history.sample(sampler, stats)
+        job.sample = job.sample?.copy(rx = stats.rx, tx = stats.tx,
+            handshake = stats.handshake, hits = stats.hits)
+    }
+
+    private fun closeEngine(job: Connection) {
+        val engine = backend ?: return
+        backend = null
+        val last = engine.close()
+        if (job.sample != null && last != null) history.sample(sampler, last, final = true)
+    }
+
     internal fun shutdown(job: Connection) {
         if (VpnRuntime.active !== job) return
         job.cancelled = true
         try {
-            backend?.close()
+            closeEngine(job)
         } catch (_: Exception) {
             job.error = "stop"
         } finally {
-            backend = null
             stopSelf()
         }
     }
@@ -292,7 +316,7 @@ class YunxianVpnService : VpnService() {
         if (job != null) {
             job.cancelled = true
             job.socket?.let { runCatching { it.close() } }
-            VpnRuntime.worker.execute { backend?.close() }
+            VpnRuntime.worker.execute { runCatching { closeEngine(job) } }
         }
         super.onDestroy()
         if (job != null) VpnRuntime.finish(job, job.error)

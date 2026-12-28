@@ -92,11 +92,12 @@ class MobileTraffic extends ChangeNotifier {
   }
 }
 
-String _amount(int bytes) {
+String vpnBytes(int bytes) {
   if (bytes == 0) return '0 MB';
-  return bytes >= _gb
-      ? '${(bytes / _gb).toStringAsFixed(2)} GB'
-      : '${(bytes / _mb).toStringAsFixed(2)} MB';
+  if (bytes < 1000) return '$bytes B';
+  if (bytes < _mb) return '${(bytes / 1000).toStringAsFixed(1)} KB';
+  if (bytes < _gb) return '${(bytes / _mb).toStringAsFixed(2)} MB';
+  return '${(bytes / _gb).toStringAsFixed(2)} GB';
 }
 
 String _date(UsageDayTotal day, {bool short = false}) {
@@ -115,7 +116,6 @@ class TrafficPage extends StatelessWidget {
     final ledger = traffic._ledger;
     final days = ledger.series(traffic._range, now: traffic._today);
     final dates = days.map((day) => day.date);
-    final total = ledger.totalsForDates(dates);
     final selected = traffic._selected;
     final active = selected == null ? days.last : days[selected];
     final ranking = ledger.appRanking(
@@ -135,17 +135,11 @@ class TrafficPage extends StatelessWidget {
         if (ledger.days.isEmpty)
           _empty(context)
         else ...[
-          Row(
-            spacing: 12,
-            children: [
-              _total(c, '累计下载', total.rxBytes, c.jade),
-              _total(c, '累计上传', total.txBytes, c.blue),
-            ],
+          TrafficBreakdown(
+            days: days,
+            selected: selected,
+            onSelect: traffic._pick,
           ),
-          const SizedBox(height: 18),
-          _Chart(days: days, selected: selected, onSelect: traffic._pick),
-          const SizedBox(height: 17),
-          _day(c, active, active == days.last),
           const SizedBox(height: 12),
           const Divider(),
           _month(context, ledger.quotaBytes(now: traffic._today)),
@@ -204,8 +198,142 @@ class TrafficPage extends StatelessWidget {
     );
   }
 
+  Widget _month(BuildContext context, int bytes) {
+    final c = MobileColors.of(context);
+    final quota = traffic.quota;
+    final used = quota == 0 ? 0.0 : bytes / (quota * _gb);
+    return InkWell(
+      onTap: () => showQuota(context, traffic),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 17),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('本月流量', style: _bold),
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(vpnBytes(bytes), style: _bold),
+                    if (quota > 0) Note('/ $quota GB'),
+                    Icon(Icons.chevron_right, size: 17, color: c.soft),
+                  ],
+                ),
+              ],
+            ),
+            if (quota > 0) ...[
+              const SizedBox(height: 12),
+              _meter(c, used, 8),
+              const SizedBox(height: 7),
+              Note('已使用 ${(used * 100).round()}% · 达到 80% 和 100% 时提醒'),
+            ] else
+              const Note('设置月流量提醒'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _app(MobileColors c, AppRankingEntry entry, int peak) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      child: Row(
+        spacing: 12,
+        children: [
+          AppBadge(appNames.indexOf(entry.app)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 6,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      entry.app,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      vpnBytes(entry.totalBytes),
+                      style: _bold.copyWith(fontSize: 14.5),
+                    ),
+                  ],
+                ),
+                _meter(c, entry.totalBytes / peak, 6),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _meter(MobileColors c, double value, double height) => ClipRRect(
+    borderRadius: BorderRadius.circular(height),
+    child: ColoredBox(
+      color: c.sub,
+      child: FractionallySizedBox(
+        widthFactor: value.clamp(0, 1),
+        alignment: Alignment.centerLeft,
+        child: Container(
+          height: height,
+          decoration: BoxDecoration(
+            color: c.jade,
+            borderRadius: BorderRadius.circular(height),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Shared presentation for the demo and the device's own zero-filled daily series.
+class TrafficBreakdown extends StatelessWidget {
+  const TrafficBreakdown({
+    super.key,
+    required this.days,
+    required this.selected,
+    required this.onSelect,
+  });
+  final List<UsageDayTotal> days;
+  final int? selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = MobileColors.of(context);
+    final active = days[selected ?? days.length - 1];
+    final total = UsageTotals(
+      rxBytes: days.fold(0, (sum, day) => sum + day.rxBytes),
+      txBytes: days.fold(0, (sum, day) => sum + day.txBytes),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          spacing: 12,
+          children: [
+            _total(c, '累计下载', total.rxBytes, c.jade),
+            _total(c, '累计上传', total.txBytes, c.blue),
+          ],
+        ),
+        const SizedBox(height: 18),
+        _Chart(days: days, selected: selected, onSelect: onSelect),
+        const SizedBox(height: 17),
+        _day(c, active, active == days.last),
+      ],
+    );
+  }
+
   Widget _total(MobileColors c, String label, int bytes, Color color) {
-    final [value, unit] = _amount(bytes).split(' ');
+    final [value, unit] = vpnBytes(bytes).split(' ');
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -260,7 +388,6 @@ class TrafficPage extends StatelessWidget {
   }
 
   Widget _day(MobileColors c, UsageDayTotal active, bool today) {
-    final selected = traffic._selected;
     Widget value(IconData icon, Color color, String label, int bytes) => Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 5,
@@ -268,7 +395,7 @@ class TrafficPage extends StatelessWidget {
         Icon(icon, size: 20, color: color),
         Flexible(
           child: Text(
-            '$label ${_amount(bytes)}',
+            '$label ${vpnBytes(bytes)}',
             style: const TextStyle(fontSize: 13.5),
           ),
         ),
@@ -287,7 +414,7 @@ class TrafficPage extends StatelessWidget {
               const Note('点按柱形查看当天明细')
             else
               InkWell(
-                onTap: () => traffic._pick(selected),
+                onTap: () => onSelect(selected!),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 5),
                   child: Text(
@@ -308,101 +435,6 @@ class TrafficPage extends StatelessWidget {
       ],
     );
   }
-
-  Widget _month(BuildContext context, int bytes) {
-    final c = MobileColors.of(context);
-    final quota = traffic.quota;
-    final used = quota == 0 ? 0.0 : bytes / (quota * _gb);
-    return InkWell(
-      onTap: () => showQuota(context, traffic),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 17),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text('本月流量', style: _bold),
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(_amount(bytes), style: _bold),
-                    if (quota > 0) Note('/ $quota GB'),
-                    Icon(Icons.chevron_right, size: 17, color: c.soft),
-                  ],
-                ),
-              ],
-            ),
-            if (quota > 0) ...[
-              const SizedBox(height: 12),
-              _meter(c, used, 8),
-              const SizedBox(height: 7),
-              Note('已使用 ${(used * 100).round()}% · 达到 80% 和 100% 时提醒'),
-            ] else
-              const Note('设置月流量提醒'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _app(MobileColors c, AppRankingEntry entry, int peak) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11),
-      child: Row(
-        spacing: 12,
-        children: [
-          AppBadge(appNames.indexOf(entry.app)),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 6,
-              children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      entry.app,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 15,
-                      ),
-                    ),
-                    Text(
-                      _amount(entry.totalBytes),
-                      style: _bold.copyWith(fontSize: 14.5),
-                    ),
-                  ],
-                ),
-                _meter(c, entry.totalBytes / peak, 6),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _meter(MobileColors c, double value, double height) => ClipRRect(
-    borderRadius: BorderRadius.circular(height),
-    child: ColoredBox(
-      color: c.sub,
-      child: FractionallySizedBox(
-        widthFactor: value.clamp(0, 1),
-        alignment: Alignment.centerLeft,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: c.jade,
-            borderRadius: BorderRadius.circular(height),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class _Chart extends StatelessWidget {
@@ -494,7 +526,7 @@ class _Chart extends StatelessWidget {
       button: true,
       selected: active,
       label:
-          '${_date(day)} 下载 ${_amount(day.rxBytes)}，上传 ${_amount(day.txBytes)}',
+          '${_date(day)} 下载 ${vpnBytes(day.rxBytes)}，上传 ${vpnBytes(day.txBytes)}',
       child: InkWell(
         key: ValueKey('traffic-day-$index'),
         onTap: () => onSelect(index),
@@ -516,7 +548,7 @@ class _Chart extends StatelessWidget {
   }
 }
 
-Future<bool?> _confirm(
+Future<bool?> confirmTrafficChange(
   BuildContext context,
   String title,
   String note,
@@ -555,7 +587,7 @@ Future<void> showClearHistory(
   BuildContext context,
   MobileTraffic traffic,
 ) async {
-  final clear = await _confirm(
+  final clear = await confirmTrafficChange(
     context,
     '清除历史统计',
     '清除演示中的流量历史和应用排行？本次连接的流量不受影响。',
@@ -567,7 +599,7 @@ Future<void> showClearHistory(
   }
 }
 
-Widget _choices(
+Widget trafficChoices(
   BuildContext context,
   Map<int, String> choices,
   int selected,
@@ -601,13 +633,13 @@ Future<void> showPeriod(BuildContext context, MobileTraffic traffic) async {
   final period = await mobileSheet<int>(
     context,
     '统计保留时间',
-    (sheet) => _choices(
+    (sheet) => trafficChoices(
       sheet,
       const {30: '30 天', 90: '90 天', 0: '不保留'},
       traffic.period,
       (days) async {
         if (days < traffic.period) {
-          final confirmed = await _confirm(
+          final confirmed = await confirmTrafficChange(
             sheet,
             '缩短保留时间',
             '更早的历史明细会被清除，本次连接的流量不受影响。',
@@ -635,7 +667,7 @@ Future<void> showQuota(BuildContext context, MobileTraffic traffic) async {
           '按自然月累计上传和下载，达到 80% 和 100% 时提醒。${traffic.period == 0 ? '不保留历史时暂停提醒。' : ''}',
         ),
         const SizedBox(height: 14),
-        _choices(
+        trafficChoices(
           sheet,
           const {
             0: '关闭',

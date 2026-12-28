@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,17 +68,12 @@ func (p *phoneTUN) Close() error {
 
 type ingressRouter struct {
 	dial func(context.Context, string, netip.AddrPort, netip.AddrPort) (net.Conn, error)
-	rx   atomic.Int64
-	tx   atomic.Int64
+	byteCounter
 }
 
-func (r *ingressRouter) Dial(ctx context.Context, network string, src, dst netip.AddrPort) (net.Conn, error) {
-	return r.dial(ctx, network, src, dst)
-}
-
-func (r *ingressRouter) Count(rx, tx int) {
-	r.rx.Add(int64(rx))
-	r.tx.Add(int64(tx))
+func (r *ingressRouter) Dial(ctx context.Context, network string, src, dst netip.AddrPort) (*routedConn, error) {
+	c, err := r.dial(ctx, network, src, dst)
+	return &routedConn{c, &r.byteCounter}, err
 }
 
 func testIngress(t *testing.T, router *ingressRouter, drop chan struct{}) (*phoneTUN, *ingress) {
@@ -300,7 +294,7 @@ func TestIngressIdle(t *testing.T) {
 	defer app.Close()
 	defer peer.Close()
 	i := &ingress{ctx: t.Context(), router: &ingressRouter{}}
-	go i.relay(local, remote, true, 20*time.Millisecond)
+	go i.relay(local, &routedConn{remote, &byteCounter{}}, true, 20*time.Millisecond)
 	for _, c := range []net.Conn{app, peer} {
 		c.SetReadDeadline(time.Now().Add(time.Second))
 		if _, err := c.Read(make([]byte, 1)); err != io.EOF {

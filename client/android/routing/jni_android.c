@@ -81,16 +81,16 @@ cleanup:
     return code;
 }
 
-JNIEXPORT void JNICALL Java_com_yunxian_client_RouteEngine_stopNative(JNIEnv *env,jobject self) {
-    if (!active || !(*env)->IsSameObject(env,active,self)) return;
-    yxStop();
-    (*env)->DeleteGlobalRef(env,active);
-    active=NULL;
-}
-JNIEXPORT jlongArray JNICALL Java_com_yunxian_client_RouteEngine_statsNative(JNIEnv *env,jobject self) {
+JNIEXPORT jlongArray JNICALL Java_com_yunxian_client_RouteEngine_statsNative(JNIEnv *env,jobject self,jboolean stop) {
     if (!active || !(*env)->IsSameObject(env,active,self)) return NULL;
-    int64_t stats[32];
-    int n = yxStats(stats,32);
+    // Header and hit counters plus one triple per meter (router.go).
+    enum { capacity = 32 + 3 * 2048 };
+    int64_t stats[capacity];
+    int n = stop ? yxStop(stats,capacity) : yxStats(stats,capacity);
+    if (stop) {
+        (*env)->DeleteGlobalRef(env,active);
+        active=NULL;
+    }
     if (!n) return NULL;
     jlongArray result=(*env)->NewLongArray(env,n);
     if (result) (*env)->SetLongArrayRegion(env,result,0,n,(const jlong*)stats);

@@ -31,6 +31,23 @@ class MainActivity : FlutterActivity() {
         try {
             when (call.method) {
                 "snapshot" -> result.success(VpnRuntime.snapshot(this))
+                "usage", "clearUsage", "retainUsage" -> VpnRuntime.worker.execute {
+                    val outcome = runCatching {
+                        val usage = VpnRuntime.usage(this)
+                        if (call.method != "usage") {
+                            val job = VpnRuntime.active
+                            if (job != null && job.store.namespace == "phone") job.service?.checkpoint(job)
+                            if (call.method == "clearUsage") usage.update(clear = true)
+                            else usage.update(keep = call.arguments as Int)
+                        }
+                        usage.snapshot()
+                    }
+                    runOnUiThread {
+                        outcome.fold({ result.success(it) }, {
+                            result.error("usage", "无法读写本机流量历史，请检查存储后重试。", null)
+                        })
+                    }
+                }
                 "authorize" -> {
                     VpnRuntime.clearFailure()
                     val request = VpnService.prepare(this)

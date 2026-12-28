@@ -64,6 +64,16 @@ class _VpnPlatform {
             if (server == 'active') {'id': 'active', 'label': '正在使用的服务器'},
           ],
         };
+      case 'usage':
+        return {
+          'today': '2026-12-25',
+          'retention': 30,
+          'monthBytes': 0,
+          'labels': {},
+          'dates': [],
+          'days': {},
+          'revision': 0,
+        };
       case 'snapshot':
         final active = phase == 'connected';
         return {

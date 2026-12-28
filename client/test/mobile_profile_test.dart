@@ -142,6 +142,16 @@ class _Android {
         };
       case 'snapshot':
         return snapshot;
+      case 'usage':
+        return {
+          'today': '2026-12-25',
+          'retention': 30,
+          'monthBytes': 0,
+          'labels': {},
+          'dates': [],
+          'days': {},
+          'revision': 0,
+        };
       case 'authorize':
         snapshot['authorized'] = true;
         return true;
@@ -361,7 +371,7 @@ void main() {
     expect(find.text('9 次'), findsOneWidget);
     expect(find.text('隧道路由 · AllowedIPs'), findsNothing);
     await android.show(tester, android.settings);
-    expect(find.text('云弦 Android 0.7.3'), findsOneWidget);
+    expect(find.text('云弦 Android 0.7.4'), findsOneWidget);
     await _tap(tester, '外网 IP');
     expect(find.textContaining('云弦自身'), findsOneWidget);
     expect(android.calls, isNot(contains('publicIp')));

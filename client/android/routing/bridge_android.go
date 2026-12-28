@@ -80,15 +80,18 @@ func yxStart(handle C.uintptr_t, fd C.int, options unsafe.Pointer, n C.int, key 
 }
 
 //export yxStop
-func yxStop() {
+func yxStop(out *C.int64_t, capacity C.int) C.int {
 	session.Lock()
 	defer session.Unlock()
+	var n C.int
 	if session.router != nil {
 		session.in.Close()
+		n = copyStats(out, capacity, session.router.counters(wgStats{}))
 		session.router.Close()
 		session.router = nil
 		session.in = nil
 	}
+	return n
 }
 
 //export yxStats
@@ -98,7 +101,10 @@ func yxStats(out *C.int64_t, capacity C.int) C.int {
 	if session.router == nil || session.in.ctx.Err() != nil {
 		return 0
 	}
-	stats := session.router.stats()
+	return copyStats(out, capacity, session.router.stats())
+}
+
+func copyStats(out *C.int64_t, capacity C.int, stats []int64) C.int {
 	if len(stats) > int(capacity) {
 		return 0
 	}
