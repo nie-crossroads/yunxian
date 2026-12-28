@@ -370,6 +370,33 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('系统在重连期间撤销 VPN 后清零，手动授权前不会重启会话', (tester) async {
+    final platform = _VpnPlatform(tester)
+      ..authorized = true
+      ..phase = 'reconnecting';
+    final session = await platform.session(tester);
+    expect(session.recovering, isTrue);
+    platform
+      ..phase = 'idle'
+      ..authorized = false
+      ..failure = 'revoked';
+    session.setVisible(true);
+    await tester.pump(const Duration(seconds: 35));
+    expect(session.vpnHint, contains('重新检查授权'));
+    expect(session.error, contains('自动重连已停止'));
+    expect(session.authorized, isFalse);
+    expect(session.seconds.value, 0);
+    expect(session.rx + session.tx, 0);
+    expect(session.idle, isTrue);
+    expect(platform.calls, isNot(contains('authorize')));
+    expect(platform.calls, isNot(contains('connect')));
+    platform.failure = null;
+    await session.authorize();
+    expect(session.vpnHint, isNull);
+    expect(session.error, isNull);
+    expect(platform.calls, isNot(contains('connect')));
+  });
+
   testWidgets('拒绝授权后不下发连接，回到空闲并说明原因', (tester) async {
     final platform = _VpnPlatform(tester)..grant = false;
     final session = await platform.session(tester);

@@ -506,7 +506,11 @@ class _Server extends StatelessWidget {
                     : direct
                     ? '服务器未使用'
                     : profile != null
-                    ? 'WireGuard · ${vpn!.authorized ? '已获系统授权' : '连接时检查授权'}'
+                    ? 'WireGuard · ${vpn!.otherVpn
+                          ? '其他 VPN 在用'
+                          : vpn.authorized
+                          ? '已获系统授权'
+                          : '连接时检查授权'}'
                     : server == null
                     ? (vpn != null && (!vpn.ready || vpn.connected)
                           ? 'WireGuard'

@@ -116,6 +116,14 @@ class _Android {
   final calls = <String>[];
   final profile = _profile('个人服务器');
   bool empty = false;
+  bool diagnosticError = false;
+  final checks = <String, dynamic>{
+    'engine': true,
+    'data': true,
+    'path': 'wifi',
+    'dns': true,
+    'vpnInterface': false,
+  };
   Map<String, dynamic>? rules;
   final snapshot = <String, dynamic>{
     'phase': 'idle',
@@ -142,6 +150,9 @@ class _Android {
         };
       case 'snapshot':
         return snapshot;
+      case 'diagnose':
+        if (diagnosticError) throw PlatformException(code: 'diagnose');
+        return checks;
       case 'usage':
         return {
           'today': '2026-12-25',
@@ -251,6 +262,74 @@ void main() {
     await _tap(tester, '默认');
     expect(session.direct, isFalse);
     expect(android.rules?['version'], 2);
+  });
+
+  testWidgets('网络诊断只检查本机，刷新可发现离线和区域数据不可读', (tester) async {
+    final android = _Android()..prepare(tester);
+    await android.show(tester, android.settings);
+    await _tap(tester, '网络诊断');
+    expect(find.text('Wi-Fi'), findsOneWidget);
+    expect(find.text('已加载'), findsOneWidget);
+    expect(find.text('已配置'), findsOneWidget);
+    expect(find.text('未建立'), findsOneWidget);
+    android.checks.addAll({'path': 'none', 'dns': false});
+    await _tap(tester, '重新检查');
+    expect(find.text('无网络'), findsOneWidget);
+    expect(find.text('未检测到'), findsOneWidget);
+    android.checks['data'] = false;
+    await _tap(tester, '重新检查');
+    expect(find.textContaining('区域数据不可读'), findsOneWidget);
+    expect(android.calls.where((call) => call == 'diagnose'), hasLength(3));
+    for (final method in [
+      'authorize',
+      'connect',
+      'notificationSettings',
+      'publicIp',
+    ]) {
+      expect(android.calls, isNot(contains(method)));
+    }
+  });
+
+  testWidgets('检查失败可重试，直连不显示隧道验证和区域数据故障', (tester) async {
+    final android = _Android()
+      ..diagnosticError = true
+      ..prepare(tester);
+    android.snapshot.addAll({'phase': 'connected', 'id': '', 'mode': 'direct'});
+    android.checks.addAll({'path': 'vpn', 'vpnInterface': true, 'data': false});
+    await android.show(tester, android.settings);
+    await _tap(tester, '网络诊断');
+    expect(find.textContaining('无法读取本机网络状态'), findsOneWidget);
+    android.diagnosticError = false;
+    await _tap(tester, '重新检查');
+    expect(find.text('云弦 VPN'), findsOneWidget);
+    expect(find.text('当前模式不使用'), findsOneWidget);
+    expect(find.text('已建立'), findsOneWidget);
+    expect(find.text('最近隧道验证'), findsNothing);
+  });
+
+  testWidgets('系统已接入其他 VPN 时提供设置入口，不申请或替换授权', (tester) async {
+    final android = _Android()..prepare(tester);
+    android.snapshot.addAll({'authorized': true, 'otherVpn': true});
+    await android.show(tester, android.settings);
+    expect(find.text('其他 VPN'), findsOneWidget);
+    await _tap(tester, 'VPN 授权');
+    expect(android.calls, contains('vpnSettings'));
+    expect(android.calls, isNot(contains('authorize')));
+    expect(android.calls, isNot(contains('connect')));
+  });
+
+  testWidgets('区分未授予通知权限和单独关闭 VPN 通知渠道', (tester) async {
+    final android = _Android()..prepare(tester);
+    android.snapshot['notificationAccess'] = 'permission';
+    await android.show(tester, android.settings);
+    expect(find.text('未授权'), findsOneWidget);
+    android.snapshot['notificationAccess'] = 'channel';
+    await android.session.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('渠道关闭'), findsOneWidget);
+    android.snapshot['notificationAccess'] = 'enabled';
+    await _tap(tester, '连接通知');
+    expect(find.text('已开启'), findsOneWidget);
   });
 
   testWidgets('正式设置页申请授权，已授权后进入系统设置并可管理连接通知', (tester) async {
@@ -371,7 +450,7 @@ void main() {
     expect(find.text('9 次'), findsOneWidget);
     expect(find.text('隧道路由 · AllowedIPs'), findsNothing);
     await android.show(tester, android.settings);
-    expect(find.text('云弦 Android 0.7.5'), findsOneWidget);
+    expect(find.text('云弦 Android 0.7.6'), findsOneWidget);
     await _tap(tester, '外网 IP');
     expect(find.textContaining('云弦自身'), findsOneWidget);
     expect(android.calls, isNot(contains('publicIp')));

@@ -2,10 +2,10 @@ package com.yunxian.client
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.edit
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -18,7 +18,7 @@ class MainActivity : FlutterActivity() {
     private val store by lazy { ProfileStore(applicationContext) }
     private val policies by lazy { PolicyStore(applicationContext) }
     private var permissionResult: MethodChannel.Result? = null
-    private var askedNotifications = false
+    private var notificationResult: MethodChannel.Result? = null
     private var editing = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -31,6 +31,13 @@ class MainActivity : FlutterActivity() {
         try {
             when (call.method) {
                 "snapshot" -> result.success(VpnRuntime.snapshot(this))
+                "diagnose" -> VpnRuntime.worker.execute {
+                    val checks = runCatching { VpnChecks.inspect(applicationContext) }.getOrNull()
+                    runOnUiThread {
+                        if (checks == null) result.error("diagnose", "无法检查本机网络，请稍后重试。", null)
+                        else result.success(checks)
+                    }
+                }
                 "setAutoReconnect" -> VpnRuntime.worker.execute {
                     val saved = runCatching {
                         VpnRuntime.setAutomatic(applicationContext, store.namespace, call.arguments as Boolean)
@@ -58,17 +65,21 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "authorize" -> {
+                    if (permissionResult != null || notificationResult != null || VpnRuntime.active != null) {
+                        return result.error("busy", "请先完成当前操作。", null)
+                    }
+                    if (VpnChecks.otherVpn(this)) {
+                        VpnRuntime.authorized = null
+                        return result.error("otherVpn", "其他 VPN 正在使用，请先在系统设置中断开。", null)
+                    }
                     VpnRuntime.clearFailure()
                     val request = VpnService.prepare(this)
                     VpnRuntime.authorized = request == null
-                    when {
-                        request == null -> result.success(true)
-                        permissionResult != null -> result.error("busy", "正在等待系统授权", null)
-                        else -> {
-                            permissionResult = result
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(request, VPN_REQUEST)
-                        }
+                    if (request == null) result.success(true)
+                    else {
+                        permissionResult = result
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(request, VPN_REQUEST)
                     }
                 }
                 "vpnSettings" -> {
@@ -76,20 +87,7 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
                     result.success(null)
                 }
-                "notificationSettings" -> {
-                    if (Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                        askedNotifications = true
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 73)
-                    } else if (Build.VERSION.SDK_INT >= 26) {
-                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                    } else {
-                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.fromParts("package", packageName, null)))
-                    }
-                    result.success(null)
-                }
+                "notificationSettings" -> notificationSettings(result)
                 "catalog", "save", "select", "remove", "saveRules" -> profiles(call, result)
                 "listApps" -> {
                     if (Build.VERSION.SDK_INT < 29) {
@@ -105,7 +103,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "connect" -> {
-                    check(!editing && permissionResult == null)
+                    check(!editing && permissionResult == null && notificationResult == null)
                     VpnRuntime.start(applicationContext, store, call.arguments as String)
                     result.success(null)
                 }
@@ -128,8 +126,50 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Exception) {
             if (permissionResult === result) permissionResult = null
+            if (notificationResult === result) notificationResult = null
             result.error("platform", "系统暂时无法执行该操作，请检查 VPN 授权及设备设置", null)
         }
+    }
+
+    private fun notificationSettings(result: MethodChannel.Result) {
+        if (notificationResult != null || permissionResult != null) {
+            return result.error("busy", "请先完成当前授权。", null)
+        }
+        val access = NotificationAccess.read(this)
+        val prompts = getSharedPreferences("permissions", MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 && access == NotificationAccess.PERMISSION &&
+            !prompts.getBoolean("notificationAsked", false)) {
+            notificationResult = result
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
+            prompts.edit { putBoolean("notificationAsked", true) }
+            return
+        }
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.fromParts("package", packageName, null))
+        val intent = when {
+            Build.VERSION.SDK_INT < 26 -> details
+            access == NotificationAccess.CHANNEL -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, NotificationAccess.CHANNEL_ID)
+            else -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        try {
+            startActivity(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            startActivity(details)
+        }
+        result.success(null)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode != NOTIFICATION_REQUEST) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+            return
+        }
+        val pending = notificationResult
+        notificationResult = null
+        pending?.success(null)
     }
 
     private fun profiles(call: MethodCall, result: MethodChannel.Result) {
@@ -170,21 +210,33 @@ class MainActivity : FlutterActivity() {
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
-        val pending = permissionResult
+        val pending = permissionResult ?: return
         permissionResult = null
-        val allowed = resultCode == RESULT_OK && VpnService.prepare(this) == null
+        val allowed = runCatching {
+            resultCode == RESULT_OK && !VpnChecks.otherVpn(this) && VpnService.prepare(this) == null
+        }.getOrDefault(false)
         VpnRuntime.authorized = allowed
-        pending?.success(allowed)
+        pending.success(allowed)
+    }
+
+    override fun onStop() {
+        // The user can forget an idle VPN while we're in the background.
+        // Never call prepare() just to refresh the label.
+        if (VpnRuntime.active == null && VpnRuntime.authorized == true) VpnRuntime.authorized = null
+        super.onStop()
     }
 
     override fun onDestroy() {
         permissionResult?.success(false)
         permissionResult = null
+        notificationResult?.success(null)
+        notificationResult = null
         super.onDestroy()
     }
 
     companion object {
         private const val VPN_REQUEST = 7272
+        private const val NOTIFICATION_REQUEST = 7273
 
         internal fun queryPublicIp(job: Connection): String {
             val network = checkNotNull(job.network)

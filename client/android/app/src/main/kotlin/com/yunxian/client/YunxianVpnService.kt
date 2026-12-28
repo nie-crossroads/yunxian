@@ -71,6 +71,7 @@ internal object VpnRuntime {
     fun start(context: Context, store: ProfileStore, id: String) {
         check(Looper.getMainLooper().isCurrentThread)
         check(active == null)
+        check(!VpnChecks.otherVpn(context))
         authorized = VpnService.prepare(context) == null
         check(authorized == true)
         val connection = Connection(store, id, automatic(context, store.namespace))
@@ -104,6 +105,8 @@ internal object VpnRuntime {
 
     fun snapshot(context: Context): Map<String, Any?> {
         val job = active
+        val access = NotificationAccess.read(context)
+        val otherVpn = job == null && VpnChecks.otherVpn(context)
         val sample = job?.sample
         val recovery = job?.recovery
         val elapsed = SystemClock.elapsedRealtime()
@@ -124,8 +127,10 @@ internal object VpnRuntime {
             "checkedAt" to recovery?.takeIf { it.verifiedAt > 0 }?.let {
                 System.currentTimeMillis() - (elapsed - it.verifiedAt)
             },
-            "authorized" to authorized,
-            "notifications" to context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+            "authorized" to if (otherVpn) null else authorized,
+            "otherVpn" to otherVpn,
+            "notifications" to (access == NotificationAccess.ENABLED),
+            "notificationAccess" to access.code,
             "failure" to failure,
             "id" to job?.id,
             "mode" to job?.mode,
@@ -148,6 +153,7 @@ internal class Connection(val store: ProfileStore, val id: String, @Volatile var
     @Volatile var mode: String? = null
     @Volatile var service: YunxianVpnService? = null
     @Volatile var cancelled = false
+    var revoked = false // main looper only
     @Volatile var socket: Socket? = null
     @Volatile var sample: Sample? = null
     @Volatile var error: String? = null
@@ -163,7 +169,7 @@ class YunxianVpnService : VpnService() {
     private lateinit var history: UsageStore
     private lateinit var sampler: TrafficSampler
     private var owner: Connection? = null
-    private val channel = "wireguard"
+    private val channel = NotificationAccess.CHANNEL_ID
     private val disconnect = "com.yunxian.client.DISCONNECT"
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -398,7 +404,12 @@ class YunxianVpnService : VpnService() {
 
     override fun onRevoke() {
         VpnRuntime.main.post {
-            if (owner === VpnRuntime.active) VpnRuntime.stop("revoked")
+            val job = owner ?: return@post
+            if (job !== VpnRuntime.active) return@post
+            // Revocation may race a failed stats read or the loss of the VPN Network.
+            VpnRuntime.authorized = false
+            job.revoked = true
+            VpnRuntime.stop("revoked")
         }
     }
 
@@ -411,7 +422,7 @@ class YunxianVpnService : VpnService() {
             VpnRuntime.worker.execute { runCatching { closeEngine(job) } }
         }
         super.onDestroy()
-        if (job != null) VpnRuntime.finish(job, job.error)
+        if (job != null) VpnRuntime.finish(job, if (job.revoked) "revoked" else job.error)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 }

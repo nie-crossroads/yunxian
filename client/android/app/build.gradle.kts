@@ -77,6 +77,7 @@ android {
 
     defaultConfig {
         applicationId = "com.yunxian.client"
+        manifestPlaceholders["appLabel"] = "云弦"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -94,6 +95,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // An opt-in, separate Android UID for system permission tests.
+            if (project.findProperty("isolatedVpnTest") == "true") {
+                applicationIdSuffix = ".acceptance"
+                manifestPlaceholders["appLabel"] = "云弦验收"
+            }
+        }
         release {
             // Keep the local self-test upgrade path from 7.1. Do not distribute this signing key.
             signingConfig = signingConfigs.getByName("debug")

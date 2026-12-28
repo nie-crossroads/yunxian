@@ -33,6 +33,11 @@ class ControlledVpnTest {
     fun controlledWireGuard() {
         assertNull("Approve VPN in the app before this test", VpnService.prepare(context))
         assertNull("An existing session must be stopped manually", VpnRuntime.active)
+        val initial = VpnChecks.inspect(context)
+        assertEquals(true, initial["engine"])
+        assertEquals(true, initial["data"])
+        assertEquals(false, initial["vpnInterface"])
+        assertNull(VpnRuntime.active)
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
@@ -67,6 +72,8 @@ class ControlledVpnTest {
                 repeat(2) { round ->
                     start()
                     val network = checkTraffic()
+                    assertEquals(true, VpnChecks.inspect(context)["vpnInterface"])
+                    assertEquals(false, snapshot()["otherVpn"])
                     val before = snapshot()
                     if (round == 1) onMain { activity.moveTaskToBack(true) }
                     // Drop real WireGuard datagrams while Android still reports a healthy underlay.
@@ -96,7 +103,11 @@ class ControlledVpnTest {
                         assertEquals(network, checkTraffic())
                         Log.i(TAG, "Verified recovery on original VPN with continuous accounting")
                     }
-                    if (round == 1 && notifications.areNotificationsEnabled()) {
+                    if (round == 0) {
+                        // Invoke the system callback on a binder-like background thread.
+                        // This does not change Android's stored approval for the app.
+                        checkNotNull(VpnRuntime.active?.service).onRevoke()
+                    } else if (NotificationAccess.read(context) == NotificationAccess.ENABLED) {
                         await("foreground notification", 5000) {
                             notifications.activeNotifications.any {
                                 it.id == 72 && it.notification.actions?.singleOrNull()?.title.toString() == "停止重连"
@@ -108,7 +119,8 @@ class ControlledVpnTest {
                     } else {
                         stopFixture()
                     }
-                    expectIdle(null, wasConnected = true)
+                    expectIdle(if (round == 0) "revoked" else null, wasConnected = true)
+                    if (round == 0) assertEquals(false, snapshot()["authorized"])
                     relay.paused = false
                     if (round == 1) {
                         SystemClock.sleep(3200)

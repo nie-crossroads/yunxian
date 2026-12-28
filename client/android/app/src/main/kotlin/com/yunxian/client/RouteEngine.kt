@@ -109,5 +109,8 @@ internal class RouteEngine(private val service: VpnService) {
         init {
             System.loadLibrary("yunxian_route")
         }
+
+        // Calling the companion forces the same library load as start(), without a TUN.
+        fun ensureLoaded() = Unit
     }
 }

@@ -36,7 +36,7 @@ class AndroidNetworkEngine extends NetworkEngine {
       code: FailureCode.configInvalid,
     ),
     'revoked' => const EngineFailure(
-      '系统已断开 VPN，请重新检查授权。',
+      '系统已断开 VPN，自动重连已停止。请重新检查授权。',
       code: FailureCode.permissionDenied,
     ),
     'noNetwork' => const EngineFailure(
@@ -148,13 +148,39 @@ class VpnSession extends OverviewSession
   Map<String, dynamic>? get profile =>
       profiles.where((p) => p['id'] == selectedId).firstOrNull;
   bool? _authorized;
+  bool otherVpn = false;
+  bool _denied = false;
+  bool _revoked = false;
+  String? _settingsIssue;
+  String? get vpnHint {
+    if (otherVpn) return '请先在系统设置中断开其他 VPN。';
+    if (_revoked) return '系统已断开 VPN，点按重新检查授权。';
+    if (_denied) return '未获得系统 VPN 授权，可再次点按申请。';
+    return null;
+  }
+
   bool get authorized => _authorized == true;
-  String get authorizationLabel => switch (_authorized) {
-    true => '已授权',
-    false => '去授权',
-    null => '检查授权',
-  };
+  String get authorizationLabel => otherVpn
+      ? '其他 VPN'
+      : switch (_authorized) {
+          true => '已授权',
+          false => '去授权',
+          null => '检查授权',
+        };
   bool notifications = false;
+  String? _notificationAccess;
+  String get notificationLabel => switch (_notificationAccess) {
+    'channel' => '渠道关闭',
+    'permission' => '未授权',
+    'app' => '通知关闭',
+    _ => notifications ? '已开启' : '未开启',
+  };
+
+  String? get notificationHint => switch (_notificationAccess) {
+    'channel' => '点按开启「VPN 连接」通知。',
+    'permission' || 'app' => '通知关闭时可在概览断开 VPN。',
+    _ => null,
+  };
   bool autoReconnect = true;
   bool savingReconnect = false;
   String? networkType;
@@ -276,7 +302,12 @@ class VpnSession extends OverviewSession
         'stopping' => '正在断开',
         _ => busy ? (_busy && _ready ? '正在保存' : '正在读取') : '未连接',
       };
-  String? get error => _snapshotIssue ?? _issue ?? _nativeIssue;
+  String? get error =>
+      _snapshotIssue ??
+      _settingsIssue ??
+      _issue ??
+      (_denied || otherVpn ? vpnHint : null) ??
+      _nativeIssue;
   @override
   String get volume => vpnBytes(rx + tx);
 
@@ -307,8 +338,11 @@ class VpnSession extends OverviewSession
     _activeMode = active
         ? RouteMode.values.where((m) => m.name == state['mode']).firstOrNull
         : null;
-    _authorized = state['authorized'] as bool?;
+    otherVpn = state['otherVpn'] == true;
+    _authorized = otherVpn ? null : state['authorized'] as bool?;
+    if (authorized) _denied = false;
     notifications = state['notifications'] == true;
+    _notificationAccess = state['notificationAccess'] as String?;
     if (!savingReconnect) {
       autoReconnect = state['autoReconnect'] as bool? ?? true;
     }
@@ -323,6 +357,7 @@ class VpnSession extends OverviewSession
     retryIn = state['retryIn'] as int? ?? 0;
     attempt = state['attempt'] as int? ?? 0;
     final failure = state['failure'] as String?;
+    _revoked = failure == 'revoked';
     _nativeIssue = failure == null
         ? null
         : AndroidNetworkEngine.failure(failure).message;
@@ -429,16 +464,23 @@ class VpnSession extends OverviewSession
   Future<void> removeProfile(String id) => _catalog('remove', id);
 
   Future<void> _settings(String name) async {
+    _settingsIssue = null;
     try {
       await _channel.invokeMethod<void>(name);
+      await refresh();
     } on PlatformException {
-      _issue = '无法打开系统设置，请从手机设置进入。';
+      _settingsIssue = '无法打开系统设置，请从手机设置进入。';
       _changed();
     }
   }
 
   Future<void> vpnSettings() => _settings('vpnSettings');
   Future<void> notificationSettings() => _settings('notificationSettings');
+  Future<Map<String, dynamic>> diagnose() async {
+    await refresh();
+    return (await _channel.invokeMapMethod<String, dynamic>('diagnose'))!;
+  }
+
   Future<String> publicIp() async {
     try {
       if (connected &&
@@ -466,15 +508,16 @@ class VpnSession extends OverviewSession
     }
     if (connect && !direct && profile == null) return;
     final epoch = ++_epoch;
-    _issue = _nativeIssue = null;
-    _operation = authorized ? '正在连接' : '等待授权';
+    _issue = _nativeIssue = _settingsIssue = null;
+    _denied = _revoked = false;
+    _operation = authorized && connect ? '正在连接' : '等待授权';
     _changed();
     try {
       final allowed = await _channel.invokeMethod<bool>('authorize');
       if (epoch != _epoch || _disposed) return;
       _authorized = allowed == true;
       if (!authorized) {
-        _issue = '未获得系统 VPN 授权，可再次点按申请。';
+        _denied = true;
       } else if (connect) {
         _operation = '正在连接';
         _changed();
@@ -495,8 +538,10 @@ class VpnSession extends OverviewSession
       if (epoch == _epoch && e.code != FailureCode.cancelled) {
         _issue = e.message;
       }
-    } on PlatformException {
-      if (epoch == _epoch) _issue = '系统无法请求 VPN 授权，请检查手机设置。';
+    } on PlatformException catch (e) {
+      if (epoch == _epoch && e.code != 'otherVpn') {
+        _issue = '系统无法请求 VPN 授权，请检查手机设置。';
+      }
     } finally {
       if (epoch == _epoch && !_disposed) {
         _operation = null;

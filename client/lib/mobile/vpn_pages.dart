@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'components.dart';
 import 'profile_sheets.dart';
 import 'traffic.dart';
+import 'vpn_diagnostics.dart';
 import 'vpn_usage.dart';
 import 'vpn_rules.dart';
 import 'vpn_session.dart';
@@ -27,15 +28,21 @@ class VpnSettingsPage extends StatelessWidget {
           MobileRow(
             leading: const Glyph('shield'),
             title: 'VPN 授权',
+            subtitle: session.vpnHint,
             value: session.authorizationLabel,
-            valueColor: c.jade,
+            valueColor: session.authorized ? c.jade : null,
             enabled: !session.busy && (session.authorized || session.idle),
-            onTap: session.authorized ? session.vpnSettings : session.authorize,
+            onTap: session.authorized || session.otherVpn
+                ? session.vpnSettings
+                : session.authorize,
           ),
           MobileRow(
             leading: const Glyph('bell'),
             title: '连接通知',
-            value: session.notifications ? '已开启' : '未开启',
+            value: session.notificationLabel,
+            subtitle: session.notificationHint,
+            valueColor: session.notifications ? c.jade : null,
+            enabled: session.idle || session.connected || session.recovering,
             onTap: session.notificationSettings,
           ),
           MobileRow(
@@ -59,6 +66,15 @@ class VpnSettingsPage extends StatelessWidget {
             title: '深色模式',
             trailing: MobileSwitch(c.dark),
             onTap: onTheme,
+          ),
+          MobileRow(
+            leading: const Glyph('pulse'),
+            title: '网络诊断',
+            subtitle: '检查本机网络、权限和隧道状态',
+            enabled:
+                !session.busy &&
+                (session.idle || session.connected || session.recovering),
+            onTap: () => showVpnDiagnostics(context, session),
           ),
           MobileRow(
             leading: const Glyph('globe'),
@@ -100,7 +116,7 @@ class VpnSettingsPage extends StatelessWidget {
           const MobileRow(
             leading: Glyph('settings'),
             title: '应用版本',
-            value: '云弦 Android 0.7.5',
+            value: '云弦 Android 0.7.6',
             arrow: false,
           ),
         ]),
