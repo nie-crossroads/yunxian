@@ -33,6 +33,7 @@ var session struct {
 	sync.Mutex
 	in     *ingress
 	router *router
+	check  healthCheck
 }
 
 //export yxStart
@@ -85,6 +86,7 @@ func yxStop(out *C.int64_t, capacity C.int) C.int {
 	defer session.Unlock()
 	var n C.int
 	if session.router != nil {
+		session.check.stop()
 		session.in.Close()
 		n = copyStats(out, capacity, session.router.counters(wgStats{}))
 		session.router.Close()
@@ -92,6 +94,31 @@ func yxStop(out *C.int64_t, capacity C.int) C.int {
 		session.in = nil
 	}
 	return n
+}
+
+//export yxHealth
+func yxHealth(command C.int) C.int {
+	session.Lock()
+	defer session.Unlock()
+	r := session.router
+	if r == nil || session.in.ctx.Err() != nil {
+		return -1
+	}
+	switch command {
+	case 0:
+		return C.int(session.check.poll())
+	case 1, 2:
+		session.check.stop()
+		if command == 2 && r.rebind() != nil {
+			return -1
+		}
+		session.check.start(session.in.ctx, r.verifyTunnel)
+	case 3:
+		session.check.stop()
+	default:
+		return -1
+	}
+	return 0
 }
 
 //export yxStats

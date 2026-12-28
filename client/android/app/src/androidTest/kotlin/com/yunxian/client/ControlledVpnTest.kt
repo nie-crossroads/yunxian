@@ -38,6 +38,7 @@ class ControlledVpnTest {
         )
         try {
             store.clearAcceptance()
+            VpnRuntime.setAutomatic(context, "acceptance", true)
             UsageStore(context, "acceptance").clearAcceptance()
             val publicKey = store.catalog()["devicePublicKey"] as String
             PeerRelay(publicKey).use { relay ->
@@ -66,9 +67,40 @@ class ControlledVpnTest {
                 repeat(2) { round ->
                     start()
                     val network = checkTraffic()
+                    val before = snapshot()
+                    if (round == 1) onMain { activity.moveTaskToBack(true) }
+                    // Drop real WireGuard datagrams while Android still reports a healthy underlay.
+                    relay.paused = true
+                    await("confirmed tunnel loss", 115000) {
+                        val state = snapshot()
+                        check(state["phase"] != "idle") { "Unexpected session termination" }
+                        state["phase"] == "reconnecting" && (state["attempt"] as Int) > 0
+                    }
+                    val lost = snapshot()
+                    assertEquals(before["rx"], lost["rx"])
+                    assertEquals(before["tx"], lost["tx"])
+                    assertEquals(before["hits"], lost["hits"])
+                    assertTrue((lost["elapsedMs"] as Long) > (before["elapsedMs"] as Long))
+                    if (round == 0) {
+                        // Keep the first retry offline too, so we exercise the delayed retry path.
+                        await("retry backoff", 10000) { (snapshot()["retryIn"] as Long) > 0L }
+                        relay.paused = false
+                        await("verified recovery", 18000) {
+                            snapshot()["phase"] == "connected" && (snapshot()["recoveries"] as Int) > 0
+                        }
+                        val restored = snapshot()
+                        assertEquals(before["rx"], restored["rx"])
+                        assertEquals(before["tx"], restored["tx"])
+                        assertEquals(before["hits"], restored["hits"])
+                        assertTrue((restored["elapsedMs"] as Long) > (lost["elapsedMs"] as Long))
+                        assertEquals(network, checkTraffic())
+                        Log.i(TAG, "Verified recovery on original VPN with continuous accounting")
+                    }
                     if (round == 1 && notifications.areNotificationsEnabled()) {
                         await("foreground notification", 5000) {
-                            notifications.activeNotifications.any { it.id == 72 && !it.notification.actions.isNullOrEmpty() }
+                            notifications.activeNotifications.any {
+                                it.id == 72 && it.notification.actions?.singleOrNull()?.title.toString() == "停止重连"
+                            }
                         }
                         val notification = notifications.activeNotifications.single { it.id == 72 }.notification
                         checkNotNull(checkNotNull(notification.actions).single().actionIntent).send()
@@ -77,6 +109,11 @@ class ControlledVpnTest {
                         stopFixture()
                     }
                     expectIdle(null, wasConnected = true)
+                    relay.paused = false
+                    if (round == 1) {
+                        SystemClock.sleep(3200)
+                        assertNull("Stopped VPN unexpectedly restarted", VpnRuntime.active)
+                    }
                     val saved = UsageStore(context, "acceptance").snapshot()
                     val total = saved["monthBytes"] as Long
                     assertTrue("Missing persisted session traffic", total > previous)
@@ -93,6 +130,7 @@ class ControlledVpnTest {
             } finally {
                 store.clearAcceptance()
                 UsageStore(context, "acceptance").clearAcceptance()
+                context.deleteSharedPreferences("connection-acceptance")
                 onMain { activity.finish() }
             }
         }

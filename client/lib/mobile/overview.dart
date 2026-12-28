@@ -305,7 +305,10 @@ class _Landscape extends StatelessWidget {
                       ValueListenableBuilder(
                         valueListenable: session.seconds,
                         builder: (_, seconds, _) => Text(
-                          canCancel ? '点按取消' : _elapsed(seconds),
+                          canCancel &&
+                                  !(model is VpnSession && model.recovering)
+                              ? '点按取消'
+                              : _elapsed(seconds),
                           style: TextStyle(
                             fontSize: 15.7,
                             letterSpacing: 1.4,
@@ -339,7 +342,9 @@ class _Power extends StatelessWidget {
     final enabled =
         model is! VpnSession || (!model.busy && (model.idle || model.canStop));
     return Semantics(
-      label: busy
+      label: model is VpnSession && model.recovering
+          ? '停止重连'
+          : busy
           ? '取消连接'
           : session.connected
           ? '断开连接'
@@ -396,7 +401,7 @@ class _Power extends StatelessWidget {
                   ),
                 ),
               ),
-            if (busy)
+            if (busy && !(model is VpnSession && model.waitingToRetry))
               Positioned.fill(
                 left: -9,
                 right: -9,
@@ -464,7 +469,11 @@ class _Server extends StatelessWidget {
     final vpn = model is VpnSession ? model : null;
     final direct = vpn?.direct ?? demo?.direct ?? false;
     final server = demo?.server;
-    final latency = vpn?.latencyMs ?? server?.delay;
+    final latency = vpn?.checkLatency ?? vpn?.latencyMs ?? server?.delay;
+    final transport = direct ? '本机直连' : 'WireGuard';
+    final detail = vpn != null && vpn.recoveries > 0
+        ? '已恢复 ${vpn.recoveries} 次'
+        : transport;
     final profile = vpn?.profile;
     final missing = vpn != null && !vpn.ready
         ? (vpn.busy ? '正在读取服务器资料' : '点按重新读取资料')
@@ -492,7 +501,9 @@ class _Server extends StatelessWidget {
                 ),
               ),
               Text(
-                direct
+                vpn != null && vpn.connected && vpn.networkType != null
+                    ? '${vpn.networkLabel} · $detail'
+                    : direct
                     ? '服务器未使用'
                     : profile != null
                     ? 'WireGuard · ${vpn!.authorized ? '已获系统授权' : '连接时检查授权'}'

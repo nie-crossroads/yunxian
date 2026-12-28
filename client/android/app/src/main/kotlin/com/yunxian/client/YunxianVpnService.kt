@@ -1,5 +1,6 @@
 package com.yunxian.client
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,7 +14,9 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.edit
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -36,6 +39,30 @@ internal object VpnRuntime {
     // prepare() can displace a different VPN. Never call it just to render the UI.
     var authorized: Boolean? = null
 
+    private fun preferences(context: Context, namespace: String) =
+        context.getSharedPreferences("connection-$namespace", Context.MODE_PRIVATE)
+
+    fun automatic(context: Context, namespace: String) =
+        preferences(context, namespace).getBoolean("autoReconnect", true)
+
+    // Called on the worker, serialized with checks. Only change the live
+    // setting once the preference write is durable.
+    @SuppressLint("UseKtx") // KTX edit(commit = true) discards the commit result needed for rollback.
+    fun setAutomatic(context: Context, namespace: String, enabled: Boolean) {
+        val prefs = preferences(context, namespace)
+        val previous = automatic(context, namespace)
+        if (!prefs.edit().putBoolean("autoReconnect", enabled).commit()) {
+            prefs.edit { putBoolean("autoReconnect", previous) }
+            error("preference")
+        }
+        val job = active ?: return
+        if (job.store.namespace != namespace) return
+        job.automatic = enabled
+        if (!enabled && job.recovery.phase != "connected") {
+            main.post { if (active === job && !job.automatic) stop() }
+        }
+    }
+
     fun clearFailure() {
         if (active == null) failure = null
     }
@@ -46,7 +73,7 @@ internal object VpnRuntime {
         check(active == null)
         authorized = VpnService.prepare(context) == null
         check(authorized == true)
-        val connection = Connection(store, id)
+        val connection = Connection(store, id, automatic(context, store.namespace))
         failure = null
         active = connection
         try {
@@ -78,12 +105,24 @@ internal object VpnRuntime {
     fun snapshot(context: Context): Map<String, Any?> {
         val job = active
         val sample = job?.sample
+        val recovery = job?.recovery
+        val elapsed = SystemClock.elapsedRealtime()
         return mapOf(
             "phase" to when {
                 job == null -> "idle"
                 job.cancelled -> "stopping"
                 sample == null -> "connecting"
-                else -> "connected"
+                else -> job.recovery.phase
+            },
+            "autoReconnect" to (job?.automatic ?: automatic(context, "phone")),
+            "networkType" to recovery?.network,
+            "retryIn" to (((recovery?.retryAt ?: 0L) - elapsed + 999) / 1000).coerceAtLeast(0),
+            "attempt" to recovery?.attempt,
+            "recoveries" to recovery?.recoveries,
+            "checkReason" to recovery?.reason,
+            "lastCheckMs" to recovery?.latency,
+            "checkedAt" to recovery?.takeIf { it.verifiedAt > 0 }?.let {
+                System.currentTimeMillis() - (elapsed - it.verifiedAt)
             },
             "authorized" to authorized,
             "notifications" to context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
@@ -92,7 +131,7 @@ internal object VpnRuntime {
             "mode" to job?.mode,
             "hits" to sample?.hits,
             "usageRevision" to (phoneUsage?.revision ?: 0L),
-            "elapsedMs" to (sample?.let { SystemClock.elapsedRealtime() - it.started } ?: 0L),
+            "elapsedMs" to (sample?.let { elapsed - it.started } ?: 0L),
             "rx" to (sample?.rx ?: 0L),
             "tx" to (sample?.tx ?: 0L),
             "latencyMs" to sample?.latency,
@@ -103,7 +142,9 @@ internal object VpnRuntime {
 
 internal data class Sample(val started: Long, val latency: Int?, val rx: Long, val tx: Long, val handshake: Long, val hits: List<Long>)
 
-internal class Connection(val store: ProfileStore, val id: String) {
+internal class Connection(val store: ProfileStore, val id: String, @Volatile var automatic: Boolean) {
+    val token = SystemClock.elapsedRealtimeNanos()
+    @Volatile var recovery = RecoveryStatus()
     @Volatile var mode: String? = null
     @Volatile var service: YunxianVpnService? = null
     @Volatile var cancelled = false
@@ -116,6 +157,9 @@ internal class Connection(val store: ProfileStore, val id: String) {
 
 class YunxianVpnService : VpnService() {
     private var backend: RouteEngine? = null
+    private var monitor: UnderlayMonitor? = null
+    private lateinit var recovery: ConnectionRecovery
+    private val power by lazy { getSystemService(PowerManager::class.java) }
     private lateinit var history: UsageStore
     private lateinit var sampler: TrafficSampler
     private var owner: Connection? = null
@@ -130,14 +174,17 @@ class YunxianVpnService : VpnService() {
             return START_NOT_STICKY
         }
         if (intent?.action == disconnect) {
-            if (owner === job) VpnRuntime.stop()
+            if (owner === job && intent.getLongExtra("session", -1L) == job.token) VpnRuntime.stop()
             return START_NOT_STICKY
         }
         if (owner != null) return START_NOT_STICKY
         owner = job
         job.service = this
         try {
-            showNotification(false)
+            showNotification(job)
+            monitor = UnderlayMonitor(getSystemService(ConnectivityManager::class.java)).also {
+                it.start(VpnRuntime.main)
+            }
             VpnRuntime.worker.execute { connect(job) }
         } catch (_: Exception) {
             job.error = "foreground"
@@ -147,7 +194,7 @@ class YunxianVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun showNotification(connected: Boolean) {
+    private fun showNotification(job: Connection) {
         val manager = getSystemService(NotificationManager::class.java)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -160,17 +207,33 @@ class YunxianVpnService : VpnService() {
         }
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 2,
-            Intent(this, YunxianVpnService::class.java).setAction(disconnect),
+        val stop = PendingIntent.getService(this, job.token.toInt(),
+            Intent(this, YunxianVpnService::class.java).setAction(disconnect).putExtra("session", job.token),
             PendingIntent.FLAG_IMMUTABLE)
-        val direct = owner?.mode == "direct"
+        val state = job.recovery
+        val (title, body, action) = when {
+            job.sample == null -> Triple("正在连接", "正在准备分流规则", "取消连接")
+            state.phase == "offline" -> Triple("等待网络", "联网后自动恢复，计时和流量保留", "停止重连")
+            state.phase == "reconnecting" -> Triple("重连中",
+                if (state.retryAt > 0) "正在等待下一次重试" else "正在验证 WireGuard 隧道", "停止重连")
+            job.mode == "direct" -> Triple("直连中", "本机直连，已启用流量统计", "断开连接")
+            else -> Triple("已连接", "WireGuard 隧道已启用", "断开连接")
+        }
         val notification = builder.setSmallIcon(R.drawable.sail)
-            .setContentTitle(if (!connected) "云弦 · 正在连接" else if (direct) "云弦 · 直连中" else "云弦 · 已连接")
-            .setContentText(if (!connected) "正在准备分流规则" else if (direct) "本机直连，已启用流量统计" else "WireGuard 隧道已启用")
+            .setContentTitle("云弦 · $title")
+            .setContentText(body)
             .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, if (connected) "断开连接" else "取消连接", stop).build())
+            .addAction(Notification.Action.Builder(null, action, stop).build())
             .build()
         startForeground(72, notification)
+    }
+
+    private fun refreshNotification(job: Connection) {
+        VpnRuntime.main.post {
+            if (VpnRuntime.active === job && !job.cancelled) {
+                try { showNotification(job) } catch (_: Exception) { VpnRuntime.stop("foreground") }
+            }
+        }
     }
 
     private fun connect(job: Connection) {
@@ -181,6 +244,14 @@ class YunxianVpnService : VpnService() {
             job.mode = rules.mode
             val direct = rules.mode == "direct"
             check(direct == job.id.isEmpty())
+            // Registration delivers the first physical network asynchronously.
+            // Do not publish a direct session (or open a TUN) while offline.
+            stage = "noNetwork"
+            val networkDeadline = SystemClock.elapsedRealtime() + 1500
+            while (!job.cancelled && monitor?.current == null && SystemClock.elapsedRealtime() < networkDeadline) {
+                Thread.sleep(50)
+            }
+            if (job.cancelled || monitor?.current == null) return
             stage = "profile"
             val target = if (direct) {
                 job.globalIpv4 = true
@@ -218,17 +289,16 @@ class YunxianVpnService : VpnService() {
                         socket.connect(target, (until - start).coerceIn(1L, 3000L).toInt())
                     }
                     val stats = engine.stats()
-                    if ((direct || (stats.handshake > 0 && stats.received > 0)) && !job.cancelled) {
+                    val path = monitor?.current
+                    if (path != null && (direct || (stats.handshake > 0 && stats.received > 0)) && !job.cancelled) {
                         val now = SystemClock.elapsedRealtime()
+                        recovery = ConnectionRecovery(direct, path, now, power.isInteractive)
+                        job.recovery = recovery.status
                         job.network = vpn
                         job.sample = Sample(now, if (direct) null else (now - start).toInt(),
                             stats.rx, stats.tx, stats.handshake, stats.hits)
                         history.sample(sampler, stats)
-                        VpnRuntime.main.post {
-                            if (VpnRuntime.active === job && !job.cancelled) {
-                                try { showNotification(true) } catch (_: Exception) { VpnRuntime.stop("foreground") }
-                            }
-                        }
+                        refreshNotification(job)
                         sample(job)
                         return
                     }
@@ -268,9 +338,30 @@ class YunxianVpnService : VpnService() {
                     .getNetworkCapabilities(checkNotNull(job.network))
                 check(caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
                 checkpoint(job)
+                if (job.cancelled) return@schedule
+                val engine = checkNotNull(backend)
+                val result = if (recovery.probing) engine.pollProbe() else 0
+                val path = monitor?.current
+                val action = recovery.tick(SystemClock.elapsedRealtime(), path, power.isInteractive, job.automatic, result)
+                if (job.cancelled) return@schedule
+                when (action) {
+                    RecoveryAction.STOP -> {
+                        job.error = if (path == null) "offline" else "lost"
+                        shutdown(job)
+                        return@schedule
+                    }
+                    RecoveryAction.CANCEL -> engine.cancelProbe()
+                    RecoveryAction.VERIFY, RecoveryAction.REBIND -> engine.startProbe(action == RecoveryAction.REBIND)
+                    RecoveryAction.NONE -> Unit
+                }
+                val previous = job.recovery
+                job.recovery = recovery.status
+                if (previous.phase != job.recovery.phase || previous.retryAt != job.recovery.retryAt) {
+                    refreshNotification(job)
+                }
                 sample(job)
             } catch (_: Exception) {
-                job.error = "lost"
+                if (!job.cancelled) job.error = "lost"
                 shutdown(job)
             }
         }, 1, TimeUnit.SECONDS)
@@ -312,6 +403,7 @@ class YunxianVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        runCatching { monitor?.stop() }
         val job = owner
         if (job != null) {
             job.cancelled = true

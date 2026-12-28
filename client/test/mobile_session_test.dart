@@ -31,6 +31,8 @@ class _VpnPlatform {
   String? mode;
   String server = 'phone';
   bool readFailure = false;
+  bool autoReconnect = true, preferenceFailure = false;
+  int retryIn = 0;
   int elapsedMs = 12500, rx = 1500000, tx = 10000;
 
   Future<Object?> _handle(MethodCall call) async {
@@ -74,10 +76,23 @@ class _VpnPlatform {
           'days': {},
           'revision': 0,
         };
+      case 'setAutoReconnect':
+        if (preferenceFailure) {
+          throw PlatformException(code: 'preference', message: '保存失败');
+        }
+        autoReconnect = call.arguments as bool;
+        return null;
       case 'snapshot':
-        final active = phase == 'connected';
+        final active = const {
+          'connected',
+          'offline',
+          'reconnecting',
+        }.contains(phase);
         return {
           'phase': phase,
+          'networkType': phase == 'offline' ? null : 'wifi',
+          'autoReconnect': autoReconnect,
+          'retryIn': retryIn,
           'id': phase == 'idle' ? null : server,
           'mode': phase == 'idle' ? null : mode,
           'authorized': authorized,
@@ -111,7 +126,7 @@ class _VpnPlatform {
     final session = VpnSession()..setVisible(false);
     addTearDown(session.dispose);
     await tester.pump();
-    expect(session.idle, isTrue);
+    expect(session.idle, phase == 'idle');
     return session;
   }
 }
@@ -128,6 +143,82 @@ Future<void> _openApp(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('断网和重试期间保持计时、流量和编辑锁，恢复后沿用同一会话', (tester) async {
+    final platform = _VpnPlatform(tester)..phase = 'connected';
+    final session = await platform.session(tester);
+    platform
+      ..phase = 'offline'
+      ..elapsedMs = 18000;
+    await session.refresh();
+    expect(session.status, '等待网络');
+    expect(session.connected, isFalse);
+    expect(session.canStop, isTrue);
+    expect(session.canEditRules, isFalse);
+    expect(session.networkLabel, '无网络');
+    expect(session.rx, 1500000);
+    expect(session.seconds.value, 18);
+    platform
+      ..phase = 'reconnecting'
+      ..retryIn = 8;
+    await session.refresh();
+    expect(session.status, '重连中');
+    expect(session.ruleNotice, contains('8 秒后重试'));
+    expect(session.canEditRules, isFalse);
+    platform
+      ..phase = 'connected'
+      ..rx += 700
+      ..elapsedMs = 27000;
+    await session.refresh();
+    expect(session.networkLabel, 'Wi-Fi');
+    expect(session.connected, isTrue);
+    expect(session.rx, 1500700);
+    expect(session.seconds.value, 27);
+    expect(platform.calls, isNot(contains('connect')));
+  });
+
+  testWidgets('后台恢复时可停止重连，回到前台不会再次启动', (tester) async {
+    final platform = _VpnPlatform(tester)
+      ..phase = 'reconnecting'
+      ..retryIn = 4;
+    await _openApp(tester);
+    expect(find.text('重连中'), findsOneWidget);
+    expect(find.textContaining('4 秒后重试'), findsOneWidget);
+    expect(find.text('00:00:12'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('power')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('未连接'), findsOneWidget);
+    expect(platform.calls.where((c) => c == 'disconnect'), hasLength(1));
+    expect(platform.calls, isNot(contains('connect')));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('设置开关读写原生偏好，写入失败保留原值', (tester) async {
+    final platform = _VpnPlatform(tester)..autoReconnect = false;
+    final session = await platform.session(tester);
+    expect(session.autoReconnect, isFalse);
+    await session.toggleReconnect();
+    expect(platform.autoReconnect, isTrue);
+    await session.refresh();
+    expect(session.autoReconnect, isTrue);
+    platform.preferenceFailure = true;
+    await expectLater(session.toggleReconnect(), throwsFormatException);
+    expect(session.savingReconnect, isFalse);
+    expect(session.autoReconnect, isTrue);
+  });
+
+  testWidgets('自动重连关闭时提示断网，手动重试入口可用', (tester) async {
+    final platform = _VpnPlatform(tester)
+      ..autoReconnect = false
+      ..failure = 'offline';
+    final session = await platform.session(tester);
+    expect(session.error, contains('自动重连已关闭'));
+    expect(session.idle, isTrue);
+    expect(session.canStop, isFalse);
+    expect(platform.calls, isNot(contains('connect')));
+  });
+
   testWidgets('规则保存期间电源暂不可用，切换页面不误报连接或发出断开', (tester) async {
     final platform = _VpnPlatform(tester)..write = Completer<void>();
     await _openApp(tester);

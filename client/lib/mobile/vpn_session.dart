@@ -39,7 +39,18 @@ class AndroidNetworkEngine extends NetworkEngine {
       '系统已断开 VPN，请重新检查授权。',
       code: FailureCode.permissionDenied,
     ),
-    'lost' => const EngineFailure('VPN 连接已停止。', code: FailureCode.networkLost),
+    'noNetwork' => const EngineFailure(
+      '当前没有可用网络，请联网后再连接。',
+      code: FailureCode.networkLost,
+    ),
+    'offline' => const EngineFailure(
+      '网络已断开，自动重连已关闭。联网后可手动连接。',
+      code: FailureCode.networkLost,
+    ),
+    'lost' => const EngineFailure(
+      'VPN 已失联，请检查网络后重新连接。',
+      code: FailureCode.networkLost,
+    ),
     'foreground' => const EngineFailure(
       '系统未允许启动 VPN 前台服务。',
       code: FailureCode.permissionDenied,
@@ -68,7 +79,11 @@ class AndroidNetworkEngine extends NetworkEngine {
       while (revision == _revision) {
         final state = await snapshot();
         if (revision != _revision) break;
-        if (state['phase'] == 'connected' &&
+        if (const {
+              'connected',
+              'offline',
+              'reconnecting',
+            }.contains(state['phase']) &&
             state['id'] == (plan.serverId ?? '')) {
           return;
         }
@@ -140,6 +155,54 @@ class VpnSession extends OverviewSession
     null => '检查授权',
   };
   bool notifications = false;
+  bool autoReconnect = true;
+  bool savingReconnect = false;
+  String? networkType;
+  String? checkReason;
+  DateTime? checkedAt;
+  int recoveries = 0, retryIn = 0, attempt = 0;
+  int? checkLatency;
+  bool get recovering => _phase == 'offline' || _phase == 'reconnecting';
+  bool get waitingToRetry =>
+      _phase == 'offline' || (_phase == 'reconnecting' && retryIn > 0);
+  String? get recoveryNote => switch (_phase) {
+    'offline' => '联网后自动恢复，点按电源可停止重连。',
+    'reconnecting' when retryIn > 0 => '$retryIn 秒后重试，点按电源可停止重连。',
+    'reconnecting' => '正在验证隧道，点按电源可停止重连。',
+    _ => null,
+  };
+  String get networkLabel => switch (networkType) {
+    'wifi' => 'Wi-Fi',
+    'cellular' => '移动网络',
+    'ethernet' => '有线网络',
+    'other' => '其他网络',
+    _ => _phase == 'offline' ? '无网络' : '检测中',
+  };
+  String get checkLabel => switch (checkReason) {
+    'switch' => '切换网络',
+    'resume' => '唤醒检查',
+    'online' => '网络恢复',
+    'retry' => '重试成功',
+    'periodic' => '定期检查',
+    _ => '首次连接',
+  };
+
+  Future<void> toggleReconnect() async {
+    if (_disposed || savingReconnect || !_hasSnapshot) return;
+    final next = !autoReconnect;
+    savingReconnect = true;
+    _changed();
+    try {
+      await _channel.invokeMethod<void>('setAutoReconnect', next);
+      autoReconnect = next;
+    } on PlatformException catch (e) {
+      throw FormatException(e.message ?? '无法保存自动重连设置。');
+    } finally {
+      savingReconnect = false;
+      _changed();
+    }
+  }
+
   @override
   VpnRules get rules => _savedRules.withMode(_activeMode ?? _savedRules.mode);
   List<int> hits = const [];
@@ -152,7 +215,7 @@ class VpnSession extends OverviewSession
       ? (_busy && _ready ? '正在保存设置…' : '正在读取设置…')
       : !_ready
       ? '无法读取分流规则，请重新加载。'
-      : null;
+      : recoveryNote;
   @override
   bool get canEditRules => idle && !busy && _ready;
 
@@ -207,6 +270,8 @@ class VpnSession extends OverviewSession
       _operation ??
       switch (_phase) {
         'connected' => direct ? '直连中' : '已连接',
+        'offline' => '等待网络',
+        'reconnecting' => '重连中',
         'connecting' => '正在连接',
         'stopping' => '正在断开',
         _ => busy ? (_busy && _ready ? '正在保存' : '正在读取') : '未连接',
@@ -244,11 +309,24 @@ class VpnSession extends OverviewSession
         : null;
     _authorized = state['authorized'] as bool?;
     notifications = state['notifications'] == true;
+    if (!savingReconnect) {
+      autoReconnect = state['autoReconnect'] as bool? ?? true;
+    }
+    networkType = state['networkType'] as String?;
+    checkReason = state['checkReason'] as String?;
+    final verified = state['checkedAt'] as int?;
+    checkedAt = verified == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(verified);
+    checkLatency = state['lastCheckMs'] as int?;
+    recoveries = state['recoveries'] as int? ?? 0;
+    retryIn = state['retryIn'] as int? ?? 0;
+    attempt = state['attempt'] as int? ?? 0;
     final failure = state['failure'] as String?;
     _nativeIssue = failure == null
         ? null
         : AndroidNetworkEngine.failure(failure).message;
-    final live = _phase == 'connected';
+    final live = _phase == 'connected' || recovering;
     hits = live ? List<int>.from(state['hits'] as List? ?? const []) : const [];
     final ms = live ? state['elapsedMs'] as int : 0;
     final last = _previousMs;

@@ -2,7 +2,7 @@
 
 云弦是面向个人自建 WireGuard 服务器的网络客户端。Windows 和 Android 均支持真实连接。
 
-**Android 7.4**　[手机界面](client/lib/mobile/) · [VPN 服务](client/android/app/src/main/kotlin/com/yunxian/client/) · [分流引擎](client/android/routing/) · [构建脚本](tool/build-android.ps1) · [环境与构建](docs/android-environment.md) · [原型](docs/android.html)
+**Android 7.5**　[手机界面](client/lib/mobile/) · [VPN 服务](client/android/app/src/main/kotlin/com/yunxian/client/) · [分流引擎](client/android/routing/) · [构建脚本](tool/build-android.ps1) · [环境与构建](docs/android-environment.md) · [原型](docs/android.html)
 
 **Windows x64 自用版**　[安装与使用手册](packaging/windows/Manual.txt) · [构建与验收](packaging/windows/README.md) · [Flutter 客户端](client/) · [验收工具](tool/)
 

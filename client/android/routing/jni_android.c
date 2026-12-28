@@ -81,6 +81,11 @@ cleanup:
     return code;
 }
 
+JNIEXPORT jint JNICALL Java_com_yunxian_client_RouteEngine_healthNative(JNIEnv *env,jobject self,jint command) {
+    if (!active || !(*env)->IsSameObject(env,active,self)) return -1;
+    return yxHealth(command);
+}
+
 JNIEXPORT jlongArray JNICALL Java_com_yunxian_client_RouteEngine_statsNative(JNIEnv *env,jobject self,jboolean stop) {
     if (!active || !(*env)->IsSameObject(env,active,self)) return NULL;
     // Header and hit counters plus one triple per meter (router.go).

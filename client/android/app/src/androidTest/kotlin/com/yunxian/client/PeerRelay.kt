@@ -19,6 +19,7 @@ class PeerRelay(devicePublicKey: String) : Closeable {
     private val udp = DatagramSocket(0, loopback)
     private val usb = Socket()
     @Volatile private var source: SocketAddress? = null
+    @Volatile var paused = false
 
     val endpoint = "127.0.0.1:${udp.localPort}"
     val serverPublicKey: String
@@ -44,7 +45,7 @@ class PeerRelay(devicePublicKey: String) : Closeable {
                 while (true) {
                     packet.length = packet.data.size
                     udp.receive(packet)
-                    if (packet.length == 0 || !packet.address.isLoopbackAddress) continue
+                    if (paused || packet.length == 0 || !packet.address.isLoopbackAddress) continue
                     source = packet.socketAddress
                     output.writeShort(packet.length)
                     output.write(packet.data, packet.offset, packet.length)
@@ -56,6 +57,7 @@ class PeerRelay(devicePublicKey: String) : Closeable {
                 while (true) {
                     val length = input.readUnsignedShort()
                     input.readFully(bytes, 0, length)
+                    if (paused) continue
                     val target = source ?: continue
                     udp.send(DatagramPacket(bytes, length, target))
                 }

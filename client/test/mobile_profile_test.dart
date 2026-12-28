@@ -371,7 +371,7 @@ void main() {
     expect(find.text('9 次'), findsOneWidget);
     expect(find.text('隧道路由 · AllowedIPs'), findsNothing);
     await android.show(tester, android.settings);
-    expect(find.text('云弦 Android 0.7.4'), findsOneWidget);
+    expect(find.text('云弦 Android 0.7.5'), findsOneWidget);
     await _tap(tester, '外网 IP');
     expect(find.textContaining('云弦自身'), findsOneWidget);
     expect(android.calls, isNot(contains('publicIp')));

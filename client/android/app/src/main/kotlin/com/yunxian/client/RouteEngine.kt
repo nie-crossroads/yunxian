@@ -18,6 +18,7 @@ internal class RouteEngine(private val service: VpnService) {
     private external fun startNative(fd: Int, options: ByteArray, secret: ByteArray,
                                     sites: ByteArray, countries: ByteArray): Int
     private external fun statsNative(stop: Boolean): LongArray?
+    private external fun healthNative(command: Int): Int
 
     @Keep
     private fun protectSocket(fd: Int): Boolean = service.protect(fd)
@@ -99,6 +100,9 @@ internal class RouteEngine(private val service: VpnService) {
     }
 
     fun stats() = RouteStats(checkNotNull(statsNative(false)))
+    fun pollProbe() = healthNative(0)
+    fun startProbe(rebind: Boolean) = healthNative(if (rebind) 2 else 1)
+    fun cancelProbe() { healthNative(3) }
     fun close() = statsNative(true)?.let(::RouteStats)
 
     companion object {

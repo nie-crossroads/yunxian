@@ -31,6 +31,15 @@ class MainActivity : FlutterActivity() {
         try {
             when (call.method) {
                 "snapshot" -> result.success(VpnRuntime.snapshot(this))
+                "setAutoReconnect" -> VpnRuntime.worker.execute {
+                    val saved = runCatching {
+                        VpnRuntime.setAutomatic(applicationContext, store.namespace, call.arguments as Boolean)
+                    }
+                    runOnUiThread {
+                        if (saved.isSuccess) result.success(null)
+                        else result.error("preference", "无法保存自动重连设置，请稍后再试。", null)
+                    }
+                }
                 "usage", "clearUsage", "retainUsage" -> VpnRuntime.worker.execute {
                     val outcome = runCatching {
                         val usage = VpnRuntime.usage(this)
@@ -109,7 +118,8 @@ class MainActivity : FlutterActivity() {
                     Thread({
                         val ip = runCatching { queryPublicIp(job) }.getOrNull()
                         runOnUiThread {
-                            if (ip != null && VpnRuntime.active === job && !job.cancelled) result.success(ip)
+                            if (ip != null && VpnRuntime.active === job && !job.cancelled &&
+                                job.recovery.phase == "connected") result.success(ip)
                             else result.error("ip", "无法通过当前隧道查询外网 IP", null)
                         }
                     }, "vpn-ip").start()
@@ -178,7 +188,7 @@ class MainActivity : FlutterActivity() {
 
         internal fun queryPublicIp(job: Connection): String {
             val network = checkNotNull(job.network)
-            check(!job.cancelled && job.sample != null && job.globalIpv4)
+            check(!job.cancelled && job.sample != null && job.globalIpv4 && job.recovery.phase == "connected")
             val request = network.openConnection(URL("https://api.ipify.org")) as HttpsURLConnection
             return try {
                 request.connectTimeout = 6000

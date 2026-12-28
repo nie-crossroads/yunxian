@@ -38,6 +38,20 @@ class VpnSettingsPage extends StatelessWidget {
             value: session.notifications ? '已开启' : '未开启',
             onTap: session.notificationSettings,
           ),
+          MobileRow(
+            leading: const Glyph('reload'),
+            title: '自动重连',
+            subtitle: session.recovering ? '关闭后将停止本次重连' : '意外断网后恢复，手动断开后不重连',
+            trailing: MobileSwitch(session.autoReconnect),
+            enabled: !session.busy && !session.savingReconnect,
+            onTap: () async {
+              try {
+                await session.toggleReconnect();
+              } on FormatException catch (e) {
+                if (context.mounted) notice(context, e.message);
+              }
+            },
+          ),
         ]),
         _Section('外观与网络', [
           MobileRow(
@@ -78,7 +92,7 @@ class VpnSettingsPage extends StatelessWidget {
           MobileRow(
             leading: const Glyph('pulse'),
             title: 'VPN 状态',
-            subtitle: session.error,
+            subtitle: session.error ?? session.recoveryNote,
             value: session.status,
             valueColor: session.connected ? c.jade : null,
             arrow: false,
@@ -86,7 +100,7 @@ class VpnSettingsPage extends StatelessWidget {
           const MobileRow(
             leading: Glyph('settings'),
             title: '应用版本',
-            value: '云弦 Android 0.7.4',
+            value: '云弦 Android 0.7.5',
             arrow: false,
           ),
         ]),
@@ -154,6 +168,8 @@ class VpnTrafficPage extends StatelessWidget {
     ].map((n) => n.toString().padLeft(2, '0')).join(':');
     final handshake = session.handshake?.toLocal();
     final latency = session.latencyMs;
+    final checked = session.checkedAt;
+    final probe = session.checkLatency;
     Widget total(String title, int bytes, Color color) => Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -213,6 +229,34 @@ class VpnTrafficPage extends StatelessWidget {
             value: elapsed,
             arrow: false,
           ),
+          if (session.connected || session.recovering) ...[
+            MobileRow(
+              leading: const Glyph('signal'),
+              title: '当前网络',
+              subtitle: session.recoveryNote,
+              value: session.networkLabel,
+              arrow: false,
+            ),
+            MobileRow(
+              leading: const Glyph('reload'),
+              title: '本次恢复',
+              value: session.recovering && session.attempt > 0
+                  ? '第 ${session.attempt} 次尝试'
+                  : '${session.recoveries} 次',
+              arrow: false,
+            ),
+            if (checked != null)
+              MobileRow(
+                leading: const Glyph('pulse'),
+                title: session.direct ? '最近网络检查' : '最近隧道验证',
+                subtitle: session.checkLabel,
+                value: [
+                  checked.toString().split(' ').last.split('.').first,
+                  if (probe != null) '$probe ms',
+                ].join(' · '),
+                arrow: false,
+              ),
+          ],
           if (!session.direct) ...[
             MobileRow(
               leading: const Glyph('shield'),
@@ -292,7 +336,7 @@ class VpnRoutesPage extends StatelessWidget {
           '域名识别依赖系统明文 DNS 查询。使用加密 DNS 或读取缓存时，可能只能按 IP 分流。共享 IP 的域名规则冲突时走个人服务器。',
         ),
         const SizedBox(height: 18),
-        if (session.connected && hits.isNotEmpty)
+        if ((session.connected || session.recovering) && hits.isNotEmpty)
           _Section('本次规则命中 · 连接数', hits),
         _Section(session.direct ? '服务器资料 · 直连模式下不使用' : 'WireGuard 服务器资料', [
           _serverRow(context, session),
